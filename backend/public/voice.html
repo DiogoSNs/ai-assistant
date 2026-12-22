@@ -432,6 +432,7 @@
         </span>
         <span class="pill">Humor: <strong id="lbl-mood">neutral</strong></span>
         <span class="pill">Modo: <strong id="lbl-mode">playful</strong></span>
+        <span class="pill">Atividade: <strong id="lbl-activity">—</strong></span>
         <span class="pill">Standby: <strong id="lbl-passive">desligado</strong></span>
       </div>
     </header>
@@ -451,6 +452,7 @@
             <button id="btn-stop-rec" disabled>Enviar fala agora</button>
             <button id="btn-interrupt" class="danger" disabled>Interromper (Espaço)</button>
             <button id="btn-sleep" disabled>Dormir</button>
+            <button id="btn-location" class="btn-full" type="button">Usar minha localização atual (Clima)</button>
           </div>
 
           <div class="meter-box">
@@ -555,13 +557,14 @@
 
     /** Palavras-chave para interromper a Kiki por voz enquanto ela fala (barge-in). */
     const INTERRUPT_WORD_REGEX =
-      /\b(?:pode\s+parar|kiki\s+para|para\s+kiki|sil[eê]ncio|chega|t[aá]\s+bom|j[aá]\s+entendi|ok\s+entendi)\b/i;
+      /\b(?:pode\s+parar|kiki\s+para|para\s+kiki|sil[eê]ncio|chega|t[aá]\s+bom|beleza\s+entendi|ok\s+entendi|j[aá]\s+entendi|entendi)\b/i;
 
     const $ = (id) => document.getElementById(id);
     const pillState = $("pill-state");
     const lblState = $("lbl-state");
     const lblMood = $("lbl-mood");
     const lblMode = $("lbl-mode");
+    const lblActivity = $("lbl-activity");
     const lblPassive = $("lbl-passive");
     const lblPassiveHeard = $("lbl-passive-heard");
     const lblSession = $("lbl-session");
@@ -576,6 +579,7 @@
     const btnStopRec = $("btn-stop-rec");
     const btnInterrupt = $("btn-interrupt");
     const btnSleep = $("btn-sleep");
+    const btnLocation = $("btn-location");
 
     const voiceSelect = $("voice-select");
     const previewMode = $("preview-mode");
@@ -692,12 +696,13 @@
       followupWrap.classList.remove("active");
     }
 
-    function updateUiState(state, mood, mode, modeLocked, followUp) {
+    function updateUiState(state, mood, mode, modeLocked, followUp, activity) {
       currentState = state;
       pillState.className = `pill state-${state}`;
       lblState.textContent = followUp ? `${state} (5s)` : state;
       if (mood) lblMood.textContent = mood;
       if (mode) lblMode.textContent = modeLocked ? `${mode} [travado]` : mode;
+      lblActivity.textContent = activity || "—";
 
       btnWake.disabled = state !== "sleeping";
       btnSleep.disabled = state === "sleeping";
@@ -837,11 +842,15 @@
         clearInterval(vadInterval);
         vadInterval = null;
         isRecording = false;
-        lblRec.textContent = "aguardando";
+        lblRec.textContent = currentState === "standby" ? "em standby" : "aguardando";
         btnStopRec.disabled = true;
 
         const shouldCancel = cancelRecordingOnStop || (!speechDetectedInTurn && isFollowUp);
         if (shouldCancel || recordedChunks.length === 0) {
+          // Se voltamos para standby após o timeout de 5s, garante que a escuta passiva religue
+          if (currentState === "standby") {
+            setTimeout(() => startPassiveWakeWord(), 180);
+          }
           return;
         }
 
@@ -1179,10 +1188,11 @@
             break;
 
           case "state": {
-            updateUiState(msg.state, msg.mood, msg.mode, msg.modeLocked, msg.followUp);
+            updateUiState(msg.state, msg.mood, msg.mode, msg.modeLocked, msg.followUp, msg.activity);
             addLog(
               `Estado -> ${msg.state} | humor=${msg.mood}` +
                 (msg.mode ? ` | modo=${msg.mode}${msg.modeLocked ? "[travado]" : ""}` : "") +
+                (msg.activity ? ` | atividade=${msg.activity}` : "") +
                 (msg.reason ? ` (${msg.reason})` : ""),
             );
 
@@ -1190,8 +1200,9 @@
               stopAudioPlayback();
               releaseMicrophone();
             } else if (msg.state === "standby") {
-              stopRecording(true);
-              startPassiveWakeWord();
+              releaseMediaStreamOnly();
+              // Pequeno atraso para o MediaRecorder/stream liberar o microfone antes do SpeechRecognition
+              setTimeout(() => startPassiveWakeWord(), 200);
             } else if (msg.state === "listening") {
               startRecording(Boolean(msg.followUp));
             } else if (msg.state === "thinking" || msg.state === "speaking") {
@@ -1265,6 +1276,30 @@
     btnInterrupt.addEventListener("click", () => {
       stopAudioPlayback();
       sendWs({ type: "interrupt" });
+    });
+
+    btnLocation.addEventListener("click", () => {
+      if (!("geolocation" in navigator)) {
+        addLog("Geolocalização não suportada neste navegador.", "log-err");
+        return;
+      }
+      btnLocation.disabled = true;
+      btnLocation.textContent = "Obtendo localização...";
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const latitude = Number(pos.coords.latitude.toFixed(4));
+          const longitude = Number(pos.coords.longitude.toFixed(4));
+          sendWs({ type: "set_location", latitude, longitude });
+          btnLocation.textContent = `Localização ativa (${latitude}, ${longitude})`;
+          addLog(`Localização atual enviada para a Kiki (${latitude}, ${longitude}).`, "log-ok");
+        },
+        (err) => {
+          btnLocation.disabled = false;
+          btnLocation.textContent = "Usar minha localização atual (Clima)";
+          addLog(`Localização recusada (${err.message}); usando Apucarana do perfil.`, "log-sys");
+        },
+        { timeout: 8000 },
+      );
     });
 
     voiceSelect.addEventListener("change", () => {

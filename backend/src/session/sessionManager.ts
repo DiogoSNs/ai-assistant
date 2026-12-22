@@ -11,6 +11,7 @@ import {
   type PersonaMode,
   type ServerMessage,
 } from "../protocol/messages.js";
+import type { DeviceLocation } from "../tools/types.js";
 import {
   DEFAULT_KIKI_VOICE,
   KIKI_VOICES,
@@ -72,6 +73,7 @@ export class AssistantSession {
   public deviceId?: string;
   public voice: string;
   public audioEnabled = false;
+  public location?: DeviceLocation;
 
   private readonly config: SessionConfig;
   private readonly brain: BrainService;
@@ -81,6 +83,7 @@ export class AssistantSession {
 
   private followUpTimer: ReturnType<typeof setTimeout> | null = null;
   private standbyTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly scheduledTimers = new Set<ReturnType<typeof setTimeout>>();
   private activeAbortController: AbortController | null = null;
   private pendingSleepAfterPlayback = false;
   private disposed = false;
@@ -192,6 +195,14 @@ export class AssistantSession {
 
       case "set_voice":
         this.voice = message.voice;
+        return;
+
+      case "set_location":
+        this.location = {
+          latitude: message.latitude,
+          longitude: message.longitude,
+          city: message.city,
+        };
         return;
 
       case "playback_end":
@@ -308,7 +319,8 @@ export class AssistantSession {
 
     // Comando explícito de descanso encerra a conversa e vai para 'sleeping'
     if (isSleepCommand(text)) {
-      const goodbye = "Tudo bem, Didi, vou descansar. É só me tocar quando precisar!";
+      const goodbye =
+        "Tudo bem, Didi, vou descansar. É só me chamar quando precisar!";
       const currentMode = this.brain.currentMode;
 
       this.transition("speaking", "tired", undefined, false, "sleep_ack");
@@ -341,18 +353,34 @@ export class AssistantSession {
     }
 
     try {
-      // 2. Consulta o cérebro (Groq principal -> Gemini fallback)
-      const turn = await this.brain.respond(text);
+      // 2. Consulta o cérebro (Groq -> Gemini) com suporte a ferramentas e atividade ao vivo
+      const turn = await this.brain.respond(text, {
+        location: this.location,
+        onActivity: (activity, toolName) => {
+          if (this.disposed) return;
+          this.transition("thinking", "focused", activity, false, `tool:${toolName}`);
+        },
+        scheduleTimer: (delayMs, label) => {
+          this.scheduleProactiveTimer(delayMs, label);
+        },
+      });
       if (this.disposed) return;
 
-      // 3. Emite o texto com o humor e modo escolhidos
-      this.transition("speaking", turn.mood, undefined, false, "responding");
+      // 3. Emite o texto com o humor, modo e atividade usados
+      this.transition(
+        "speaking",
+        turn.mood,
+        turn.activity,
+        false,
+        "responding",
+      );
       this.emit({
         type: "assistant_text",
         text: turn.text,
         mood: turn.mood,
         mode: turn.mode,
         modeLocked: turn.modeLocked,
+        ...(turn.activity ? { activity: turn.activity } : {}),
       });
 
       // 4. Se o cliente suporta áudio, gera MP3 e aguarda 'playback_end' antes de abrir os 5s
@@ -535,10 +563,49 @@ export class AssistantSession {
     }
   }
 
+  /** Agenda um timer/lembrete proativo que faz a Kiki avisar o Didi quando o tempo acaba. */
+  private scheduleProactiveTimer(delayMs: number, label: string): void {
+    const handle = setTimeout(() => {
+      this.scheduledTimers.delete(handle);
+      void this.triggerTimerAlert(label);
+    }, delayMs);
+    this.scheduledTimers.add(handle);
+  }
+
+  private async triggerTimerAlert(label: string): Promise<void> {
+    if (this.disposed) return;
+    const alertText = `Ei Didi! O seu lembrete acabou: ${label}!`;
+
+    this.clearTimers();
+    this.transition("speaking", "surprised", "setting_timer", false, "timer_alert");
+    this.emit({
+      type: "assistant_text",
+      text: alertText,
+      mood: "surprised",
+      mode: this.brain.currentMode,
+      modeLocked: this.brain.modeLocked,
+      activity: "setting_timer",
+    });
+
+    if (this.audioEnabled) {
+      const audioSent = await this.maybeSynthesizeAndEmitAudio(
+        alertText,
+        this.brain.currentMode,
+      );
+      if (this.disposed || audioSent) return;
+    }
+
+    this.enterListening(true, "timer_alert_follow_up");
+  }
+
   /** Deve ser chamado ao encerrar a conexão para evitar vazamento de timers/requests. */
   public dispose(): void {
     this.disposed = true;
     this.cancelActiveWork();
     this.clearTimers();
+    for (const t of this.scheduledTimers) {
+      clearTimeout(t);
+    }
+    this.scheduledTimers.clear();
   }
 }

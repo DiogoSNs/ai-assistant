@@ -10,6 +10,11 @@ import { GeminiProvider } from "../brain/providers/geminiProvider.js";
 import { GroqProvider } from "../brain/providers/groqProvider.js";
 import { MockLLMProvider } from "../brain/providers/mockProvider.js";
 import type { LLMProvider } from "../brain/types.js";
+import { dateTimeTool } from "../tools/dateTimeTool.js";
+import { ToolRegistry } from "../tools/registry.js";
+import { timerTool } from "../tools/timerTool.js";
+import { weatherTool } from "../tools/weatherTool.js";
+import { createWebSearchTool } from "../tools/webSearchTool.js";
 import { GeminiTtsProvider } from "../voice/geminiTtsProvider.js";
 import { GoogleCloudTtsProvider } from "../voice/googleCloudTtsProvider.js";
 import { GroqSttProvider } from "../voice/groqSttProvider.js";
@@ -150,4 +155,33 @@ export function createVoiceProvidersFromEnv(
   const defaultVoice = env.KIKI_VOICE?.trim() || DEFAULT_KIKI_VOICE;
 
   return { stt, tts, defaultVoice };
+}
+
+/**
+ * Monta o catálogo de ferramentas da Kiki (Etapa 3A).
+ * - Data/Hora (local)
+ * - Clima (Open-Meteo, grátis sem chave)
+ * - Busca na Web (Tavily se TAVILY_API_KEY existir -> fallback automático Gemini Search)
+ * - Timer / Lembrete rápido
+ */
+export function createToolsFromEnv(env: NodeJS.ProcessEnv = process.env): {
+  tools: ToolRegistry;
+  activeTools: string[];
+} {
+  const tools = new ToolRegistry();
+  tools.register(dateTimeTool);
+  tools.register(weatherTool);
+  tools.register(
+    createWebSearchTool({
+      tavilyApiKey: env.TAVILY_API_KEY,
+      geminiApiKey: env.GEMINI_API_KEY,
+      geminiModel: env.GEMINI_MODEL,
+    }),
+  );
+  tools.register(timerTool);
+
+  return {
+    tools,
+    activeTools: tools.getSpecs().map((t) => t.name),
+  };
 }
