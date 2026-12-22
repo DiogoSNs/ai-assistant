@@ -10,11 +10,11 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
     vi.useRealTimers();
   });
 
-  it("faz handshake hello -> welcome iniciando em sleeping", () => {
+  it("faz handshake hello -> welcome iniciando em sleeping", async () => {
     const events: ServerMessage[] = [];
     const session = new AssistantSession((msg) => events.push(msg));
 
-    session.handleMessage({
+    await session.handleMessage({
       type: "hello",
       deviceId: "sim-pc-01",
       clientType: "simulator",
@@ -34,7 +34,7 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
     session.dispose();
   });
 
-  it("segue o fluxo wake -> wake_word -> user_text -> janela de 5s -> standby -> sleeping", () => {
+  it("segue o fluxo wake -> wake_word -> user_text -> janela de 5s -> standby -> sleeping", async () => {
     vi.useFakeTimers();
     const events: ServerMessage[] = [];
     const session = new AssistantSession((msg) => events.push(msg), {
@@ -42,13 +42,13 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
       standbyTimeoutMs: 60_000,
     });
 
-    session.handleMessage({ type: "wake" });
+    await session.handleMessage({ type: "wake" });
     expect(session.state).toBe("standby");
 
-    session.handleMessage({ type: "wake_word", keyword: "assistente" });
+    await session.handleMessage({ type: "wake_word", keyword: "kiki" });
     expect(session.state).toBe("listening");
 
-    session.handleMessage({ type: "user_text", text: "Olá, tudo bem?" });
+    await session.handleMessage({ type: "user_text", text: "Olá, tudo bem?" });
     // Após responder, entra automaticamente em listening (janela de continuação)
     expect(session.state).toBe("listening");
     expect(events.some((e) => e.type === "assistant_text")).toBe(true);
@@ -70,15 +70,27 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
     session.dispose();
   });
 
-  it("entra em sleeping ao ouvir 'pode descansar'", () => {
+  it("entra em sleeping ao ouvir 'pode descansar' e solta trava de modo", async () => {
     const events: ServerMessage[] = [];
     const session = new AssistantSession((msg) => events.push(msg));
 
-    session.handleMessage({ type: "wake" });
-    session.handleMessage({ type: "wake_word" });
-    session.handleMessage({ type: "user_text", text: "Valeu, pode descansar" });
+    await session.handleMessage({ type: "wake" });
+    await session.handleMessage({ type: "wake_word" });
+    await session.handleMessage({
+      type: "user_text",
+      text: "kiki falando sério agora, preciso organizar meu dia",
+    });
+    expect(session.mode).toBe("serious");
+    expect(session.modeLocked).toBe(true);
+
+    await session.handleMessage({
+      type: "user_text",
+      text: "Valeu, pode descansar",
+    });
 
     expect(session.state).toBe("sleeping");
+    expect(session.mode).toBe("playful");
+    expect(session.modeLocked).toBe(false);
     expect(events.at(-1)).toMatchObject({
       type: "state",
       state: "sleeping",
@@ -88,11 +100,11 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
     session.dispose();
   });
 
-  it("rejeita wake_word enquanto está em sleeping", () => {
+  it("rejeita wake_word enquanto está em sleeping", async () => {
     const events: ServerMessage[] = [];
     const session = new AssistantSession((msg) => events.push(msg));
 
-    session.handleMessage({ type: "wake_word" });
+    await session.handleMessage({ type: "wake_word" });
 
     expect(session.state).toBe("sleeping");
     expect(events[0]).toMatchObject({
