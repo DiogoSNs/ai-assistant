@@ -1,0 +1,1355 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kiki — Voice Studio (Etapa 2)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090b10;
+      --surface: #111520;
+      --surface-2: #161b29;
+      --border: #232a3b;
+      --border-strong: #323c54;
+      --text: #eef2ff;
+      --muted: #8b96b0;
+      --accent: #7c6bff;
+      --accent-soft: rgba(124, 107, 255, 0.16);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.14);
+      --blue: #38bdf8;
+      --blue-soft: rgba(56, 189, 248, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.15);
+      --red: #f43f5e;
+      --red-soft: rgba(244, 63, 94, 0.15);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background:
+        radial-gradient(900px 480px at 15% -10%, rgba(124, 107, 255, 0.14), transparent 60%),
+        radial-gradient(700px 420px at 90% 0%, rgba(56, 189, 248, 0.08), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+
+    .shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: grid;
+      gap: 18px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 20px;
+      background: rgba(17, 21, 32, 0.85);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #7c6bff, #38bdf8);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 1rem;
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(124, 107, 255, 0.35);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .pill strong { color: var(--text); font-weight: 600; }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .state-sleeping { border-color: var(--border); }
+    .state-standby { border-color: rgba(56, 189, 248, 0.4); background: var(--blue-soft); }
+    .state-standby .dot { background: var(--blue); }
+    .state-listening { border-color: rgba(34, 197, 94, 0.45); background: var(--green-soft); }
+    .state-listening .dot { background: var(--green); animation: pulse 1.2s infinite; }
+    .state-thinking { border-color: rgba(245, 158, 11, 0.45); background: var(--amber-soft); }
+    .state-thinking .dot { background: var(--amber); animation: pulse 0.9s infinite; }
+    .state-speaking { border-color: rgba(124, 107, 255, 0.5); background: var(--accent-soft); }
+    .state-speaking .dot { background: var(--accent); animation: pulse 1s infinite; }
+    .state-error { border-color: rgba(244, 63, 94, 0.5); background: var(--red-soft); }
+    .state-error .dot { background: var(--red); }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.45); opacity: 0.55; }
+    }
+
+    /* Main Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .col {
+      display: grid;
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 20px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 0.92rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .card-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    /* Buttons */
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .btn-full { grid-column: 1 / -1; }
+
+    button {
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 11px 14px;
+      border-radius: 11px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+    button:hover:not(:disabled) {
+      background: #1e2538;
+      border-color: #465374;
+    }
+    button:active:not(:disabled) { transform: scale(0.985); }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    button.primary {
+      background: linear-gradient(135deg, #7c6bff, #6250f0);
+      border-color: transparent;
+      color: #fff;
+      box-shadow: 0 4px 16px rgba(124, 107, 255, 0.28);
+    }
+    button.primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, #8b7bff, #705ef5);
+    }
+    button.success {
+      background: rgba(34, 197, 94, 0.15);
+      border-color: rgba(34, 197, 94, 0.4);
+      color: #86efac;
+    }
+    button.success:hover:not(:disabled) { background: rgba(34, 197, 94, 0.24); }
+
+    button.danger {
+      background: rgba(244, 63, 94, 0.14);
+      border-color: rgba(244, 63, 94, 0.4);
+      color: #fda4af;
+    }
+    button.danger:hover:not(:disabled) { background: rgba(244, 63, 94, 0.24); }
+
+    /* Audio Meter & Follow-up Bar */
+    .meter-box {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: #0c0f17;
+      border: 1px solid var(--border);
+      display: grid;
+      gap: 8px;
+    }
+    .meter-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .bar-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #181e2c;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--green), var(--blue), var(--accent));
+      transition: width 0.06s linear;
+    }
+    .followup-wrap {
+      display: none;
+      margin-top: 4px;
+    }
+    .followup-wrap.active { display: grid; gap: 6px; }
+    .followup-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--green));
+      transform-origin: left;
+    }
+
+    /* Form Fields */
+    .field {
+      display: grid;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .field label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .field-row {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr;
+      gap: 10px;
+    }
+    @media (max-width: 560px) {
+      .field-row { grid-template-columns: 1fr; }
+    }
+    select, input[type="text"], textarea {
+      width: 100%;
+      background: #0c0f17;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: inherit;
+      font-size: 0.88rem;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    select:focus, input[type="text"]:focus, textarea:focus {
+      border-color: var(--accent);
+    }
+    textarea {
+      resize: vertical;
+      min-height: 68px;
+      line-height: 1.45;
+    }
+    .preview-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .preview-meta {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    /* Chat & Tabs */
+    .tabs {
+      display: inline-flex;
+      background: #0c0f17;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .tab-btn {
+      padding: 6px 12px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 7px;
+      font-size: 0.8rem;
+    }
+    .tab-btn.active {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .feed {
+      height: 430px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 4px 2px;
+    }
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+      max-width: 280px;
+      line-height: 1.5;
+    }
+    .msg {
+      max-width: 88%;
+      padding: 10px 14px;
+      border-radius: 14px;
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    .msg-didi {
+      align-self: flex-end;
+      background: rgba(124, 107, 255, 0.2);
+      border: 1px solid rgba(124, 107, 255, 0.35);
+      border-bottom-right-radius: 4px;
+    }
+    .msg-kiki {
+      align-self: flex-start;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      border-bottom-left-radius: 4px;
+    }
+    .msg-meta {
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .log-list {
+      height: 430px;
+      overflow-y: auto;
+      background: #0a0d14;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.55;
+      display: none;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .log-list.visible { display: flex; }
+    .log-sys { color: var(--muted); }
+    .log-ok { color: #86efac; }
+    .log-kiki { color: #c4b5fd; }
+    .log-err { color: #fda4af; }
+
+    .chat-input-row {
+      margin-top: 12px;
+      display: flex;
+      gap: 8px;
+    }
+    .hint {
+      margin: 12px 0 0;
+      font-size: 0.78rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">K</div>
+        <div>
+          <h1>Kiki — Voice Studio</h1>
+          <p>Etapa 2 • Pipeline de Voz Local (Whisper STT + Chirp 3: HD TTS)</p>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <span id="pill-state" class="pill state-sleeping">
+          <span class="dot"></span>
+          Estado: <strong id="lbl-state">conectando...</strong>
+        </span>
+        <span class="pill">Humor: <strong id="lbl-mood">neutral</strong></span>
+        <span class="pill">Modo: <strong id="lbl-mode">playful</strong></span>
+        <span class="pill">Standby: <strong id="lbl-passive">desligado</strong></span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- Coluna Esquerda: Controles de Voz + Estúdio de Vozes -->
+      <div class="col">
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">Controle da Sessão</h2>
+            <span id="lbl-session" class="card-sub">desconectado</span>
+          </div>
+
+          <div class="btn-grid">
+            <button id="btn-wake" class="primary btn-full">Acordar Kiki (Toque)</button>
+            <button id="btn-debug-listen" class="success" disabled>Falar agora (Debug)</button>
+            <button id="btn-stop-rec" disabled>Enviar fala agora</button>
+            <button id="btn-interrupt" class="danger" disabled>Interromper (Espaço)</button>
+            <button id="btn-sleep" disabled>Dormir</button>
+          </div>
+
+          <div class="meter-box">
+            <div class="meter-top">
+              <span>Nível do Microfone</span>
+              <span id="lbl-rec">mic desligado</span>
+            </div>
+            <div class="bar-track">
+              <div id="meter-fill" class="bar-fill"></div>
+            </div>
+            <div class="meter-top" style="margin-top:2px;">
+              <span>Escuta passiva (standby)</span>
+              <span id="lbl-passive-heard" style="color:var(--blue);">—</span>
+            </div>
+
+            <div id="followup-wrap" class="followup-wrap">
+              <div class="meter-top">
+                <span style="color:#86efac;">Janela de continuação ativa (fale sem dizer "Kiki")</span>
+                <span id="lbl-followup-sec">5.0s</span>
+              </div>
+              <div class="bar-track">
+                <div id="followup-fill" class="followup-fill"></div>
+              </div>
+            </div>
+          </div>
+
+          <p class="hint">
+            Em <strong>standby</strong>, fale <strong>"Kiki"</strong> (ou <strong>"Kiki, tudo bem?"</strong>).
+            Após ela responder, a janela de <strong>5s</strong> abre automaticamente. Para encerrar, diga <strong>"pode descansar"</strong>.
+          </p>
+        </section>
+
+        <!-- Estúdio de Teste de Vozes -->
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">Estúdio de Vozes (TTS)</h2>
+            <span class="card-sub">Google Cloud Chirp 3: HD (1M chars/mês grátis)</span>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="voice-select">Voz feminina (pt-BR)</label>
+              <select id="voice-select"></select>
+            </div>
+            <div class="field">
+              <label for="preview-mode">Modo no teste</label>
+              <select id="preview-mode">
+                <option value="playful">Descontraída</option>
+                <option value="serious">Séria</option>
+                <option value="creative">Criativa</option>
+                <option value="focus">Foco (Ágil)</option>
+                <option value="chill">Tranquila</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="preview-text">O que a voz deve falar no teste</label>
+            <textarea id="preview-text" maxlength="300" placeholder="Digite qualquer frase para ouvir a Kiki falando...">Opa, Didi! Olha só... finalmente ganhei voz de verdade! E aí, o que você achou desse meu jeito de falar? Vamos codar alguma coisa legal hoje ou prefere só trocar uma ideia?</textarea>
+          </div>
+
+          <div class="preview-footer">
+            <span id="preview-meta" class="preview-meta">Escolha uma voz e clique em testar.</span>
+            <button id="btn-preview-voice" class="primary">Testar voz</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Coluna Direita: Conversa + Log Técnico -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Interação ao Vivo</h2>
+          <div class="tabs">
+            <button id="tab-chat" class="tab-btn active" type="button">Conversa</button>
+            <button id="tab-log" class="tab-btn" type="button">Log Técnico</button>
+          </div>
+        </div>
+
+        <div id="chat-feed" class="feed">
+          <div id="empty-chat" class="empty-state">
+            Clique em <strong>Acordar Kiki (Toque)</strong> ao lado e converse por voz ou digite abaixo para testar.
+          </div>
+        </div>
+
+        <div id="log-list" class="log-list"></div>
+
+        <div class="chat-input-row">
+          <input id="txt-input" type="text" placeholder="Enviar mensagem por texto (opcional)..." />
+          <button id="btn-send-text" type="button">Enviar</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // Kiki — Voice Studio Client (Etapa 2)
+    // =========================================================================
+
+    const WAKE_WORD_REGEX =
+      /\b(?:kiki|quiqui|quique|kike|kick|ki\s*ki|que\s+que|qui\s+que|que\s+qui)\b/i;
+
+    /** Palavras-chave para interromper a Kiki por voz enquanto ela fala (barge-in). */
+    const INTERRUPT_WORD_REGEX =
+      /\b(?:pode\s+parar|kiki\s+para|para\s+kiki|sil[eê]ncio|chega|t[aá]\s+bom|j[aá]\s+entendi|ok\s+entendi)\b/i;
+
+    const $ = (id) => document.getElementById(id);
+    const pillState = $("pill-state");
+    const lblState = $("lbl-state");
+    const lblMood = $("lbl-mood");
+    const lblMode = $("lbl-mode");
+    const lblPassive = $("lbl-passive");
+    const lblPassiveHeard = $("lbl-passive-heard");
+    const lblSession = $("lbl-session");
+    const lblRec = $("lbl-rec");
+    const meterFill = $("meter-fill");
+    const followupWrap = $("followup-wrap");
+    const followupFill = $("followup-fill");
+    const lblFollowupSec = $("lbl-followup-sec");
+
+    const btnWake = $("btn-wake");
+    const btnDebugListen = $("btn-debug-listen");
+    const btnStopRec = $("btn-stop-rec");
+    const btnInterrupt = $("btn-interrupt");
+    const btnSleep = $("btn-sleep");
+
+    const voiceSelect = $("voice-select");
+    const previewMode = $("preview-mode");
+    const previewText = $("preview-text");
+    const previewMeta = $("preview-meta");
+    const btnPreviewVoice = $("btn-preview-voice");
+
+    const tabChat = $("tab-chat");
+    const tabLog = $("tab-log");
+    const chatFeed = $("chat-feed");
+    const emptyChat = $("empty-chat");
+    const logList = $("log-list");
+    const txtInput = $("txt-input");
+    const btnSendText = $("btn-send-text");
+
+    let ws = null;
+    let currentState = "sleeping";
+    let followUpWindowMs = 5000;
+    let followUpRaf = null;
+    let lastAssistantText = "";
+    let currentAudio = null;
+
+    // Áudio / Microfone / VAD
+    let mediaStream = null;
+    let audioCtx = null;
+    let analyser = null;
+    let meterRaf = null;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let isRecording = false;
+    let cancelRecordingOnStop = false;
+    let speechDetectedInTurn = false;
+    let vadInterval = null;
+    let recordingStartedAt = 0;
+    let lastLoudAt = 0;
+
+    // Escuta passiva local de "Kiki" em standby (custo 0 de API)
+    const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let passiveRecognition = null;
+    let passiveActive = false;
+    let passiveWakeCooldownUntil = 0;
+
+    // Tabs Conversa / Log Técnico
+    tabChat.addEventListener("click", () => {
+      tabChat.classList.add("active");
+      tabLog.classList.remove("active");
+      chatFeed.style.display = "flex";
+      logList.classList.remove("visible");
+    });
+    tabLog.addEventListener("click", () => {
+      tabLog.classList.add("active");
+      tabChat.classList.remove("active");
+      chatFeed.style.display = "none";
+      logList.classList.add("visible");
+    });
+
+    function addLog(text, cls = "log-sys") {
+      const div = document.createElement("div");
+      div.className = cls;
+      const time = new Date().toLocaleTimeString("pt-BR");
+      div.textContent = `[${time}] ${text}`;
+      logList.appendChild(div);
+      logList.scrollTop = logList.scrollHeight;
+    }
+
+    function addChatMessage(who, text, meta = "") {
+      if (emptyChat) emptyChat.style.display = "none";
+      const wrap = document.createElement("div");
+      wrap.className = `msg ${who === "didi" ? "msg-didi" : "msg-kiki"}`;
+
+      const header = document.createElement("div");
+      header.className = "msg-meta";
+      header.textContent = meta
+        ? `${who === "didi" ? "Didi" : "Kiki"} • ${meta}`
+        : (who === "didi" ? "Didi" : "Kiki");
+
+      const body = document.createElement("div");
+      body.textContent = text;
+
+      wrap.appendChild(header);
+      wrap.appendChild(body);
+      chatFeed.appendChild(wrap);
+      chatFeed.scrollTop = chatFeed.scrollHeight;
+    }
+
+    function sendWs(payload) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    }
+
+    function startFollowUpCountdown(ms) {
+      stopFollowUpCountdown();
+      followupWrap.classList.add("active");
+      const started = performance.now();
+
+      const tick = (now) => {
+        const remaining = Math.max(0, ms - (now - started));
+        const pct = (remaining / ms) * 100;
+        followupFill.style.width = `${pct}%`;
+        lblFollowupSec.textContent = `${(remaining / 1000).toFixed(1)}s`;
+        if (remaining > 0 && currentState === "listening") {
+          followUpRaf = requestAnimationFrame(tick);
+        }
+      };
+      followUpRaf = requestAnimationFrame(tick);
+    }
+
+    function stopFollowUpCountdown() {
+      if (followUpRaf) {
+        cancelAnimationFrame(followUpRaf);
+        followUpRaf = null;
+      }
+      followupWrap.classList.remove("active");
+    }
+
+    function updateUiState(state, mood, mode, modeLocked, followUp) {
+      currentState = state;
+      pillState.className = `pill state-${state}`;
+      lblState.textContent = followUp ? `${state} (5s)` : state;
+      if (mood) lblMood.textContent = mood;
+      if (mode) lblMode.textContent = modeLocked ? `${mode} [travado]` : mode;
+
+      btnWake.disabled = state !== "sleeping";
+      btnSleep.disabled = state === "sleeping";
+      btnDebugListen.disabled =
+        state === "sleeping" || state === "thinking" || state === "speaking" || isRecording;
+      btnStopRec.disabled = !isRecording;
+      btnInterrupt.disabled = state !== "speaking" && state !== "thinking";
+
+      if (state === "listening" && followUp) {
+        startFollowUpCountdown(followUpWindowMs);
+      } else {
+        stopFollowUpCountdown();
+      }
+    }
+
+    function playChime(freq = 660, duration = 0.11) {
+      try {
+        const ctx = audioCtx || new AudioContext();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.07, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + duration);
+      } catch {}
+    }
+
+    // =========================================================================
+    // Microfone, Medidor e VAD (Detecção de Silêncio)
+    // =========================================================================
+
+    async function ensureMicrophone() {
+      if (mediaStream) return true;
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        audioCtx = new AudioContext();
+        const source = audioCtx.createMediaStreamSource(mediaStream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        startMeterLoop();
+        return true;
+      } catch (err) {
+        addLog(`Erro ao acessar microfone: ${err.message}`, "log-err");
+        return false;
+      }
+    }
+
+    function releaseMediaStreamOnly() {
+      stopRecording(true);
+      if (meterRaf) {
+        cancelAnimationFrame(meterRaf);
+        meterRaf = null;
+      }
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+        analyser = null;
+      }
+      meterFill.style.width = "0%";
+      lblRec.textContent = currentState === "sleeping" ? "mic desligado" : "em standby";
+    }
+
+    function releaseMicrophone() {
+      stopPassiveWakeWord();
+      releaseMediaStreamOnly();
+    }
+
+    function getMicRms() {
+      if (!analyser) return 0;
+      const buf = new Uint8Array(analyser.fftSize);
+      analyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      return Math.sqrt(sum / buf.length);
+    }
+
+    function startMeterLoop() {
+      const tick = () => {
+        const rms = getMicRms();
+        const pct = Math.min(100, Math.round(rms * 420));
+        meterFill.style.width = `${pct}%`;
+        meterRaf = requestAnimationFrame(tick);
+      };
+      meterRaf = requestAnimationFrame(tick);
+    }
+
+    function pickRecorderMimeType() {
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+      ];
+      return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+    }
+
+    async function startRecording(isFollowUp) {
+      if (isRecording) return;
+      const ok = await ensureMicrophone();
+      if (!ok) return;
+
+      stopPassiveWakeWord();
+
+      recordedChunks = [];
+      cancelRecordingOnStop = false;
+      speechDetectedInTurn = false;
+      recordingStartedAt = Date.now();
+      lastLoudAt = Date.now();
+
+      const mimeType = pickRecorderMimeType();
+      mediaRecorder = mimeType
+        ? new MediaRecorder(mediaStream, { mimeType })
+        : new MediaRecorder(mediaStream);
+
+      mediaRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        clearInterval(vadInterval);
+        vadInterval = null;
+        isRecording = false;
+        lblRec.textContent = "aguardando";
+        btnStopRec.disabled = true;
+
+        const shouldCancel = cancelRecordingOnStop || (!speechDetectedInTurn && isFollowUp);
+        if (shouldCancel || recordedChunks.length === 0) {
+          return;
+        }
+
+        const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+        const buffer = await blob.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = "";
+        for (let i = 0; i < bytes.byteLength; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        const audioBase64 = btoa(binary);
+
+        addLog(`Enviando áudio (${Math.round(bytes.byteLength / 1024)} KB) para Groq Whisper...`);
+        sendWs({
+          type: "user_audio",
+          audioBase64,
+          mimeType: blob.type || "audio/webm",
+        });
+      };
+
+      isRecording = true;
+      lblRec.textContent = isFollowUp ? "gravando (janela 5s)..." : "gravando fala...";
+      btnStopRec.disabled = false;
+      btnDebugListen.disabled = true;
+      mediaRecorder.start(200);
+
+      // VAD ajustado: 950ms de silêncio deixa a resposta bem mais ágil sem cortar frases curtas
+      const SPEECH_THRESHOLD = 0.014;
+      const SILENCE_AFTER_SPEECH_MS = 950;
+      const MIN_SPEECH_MS = 600;
+      const MAX_RECORDING_MS = 15000;
+      let firstLoudAt = 0;
+
+      vadInterval = setInterval(() => {
+        if (!isRecording) return;
+        const now = Date.now();
+        const rms = getMicRms();
+
+        if (rms > SPEECH_THRESHOLD) {
+          if (!speechDetectedInTurn) {
+            firstLoudAt = now;
+            speechDetectedInTurn = true;
+            // Avisa o servidor que a fala começou -> cancela o timer de 5s!
+            stopFollowUpCountdown();
+            lblRec.textContent = "ouvindo sua fala...";
+            sendWs({ type: "speech_start" });
+          }
+          lastLoudAt = now;
+        }
+
+        if (
+          speechDetectedInTurn &&
+          now - firstLoudAt >= MIN_SPEECH_MS &&
+          now - lastLoudAt >= SILENCE_AFTER_SPEECH_MS
+        ) {
+          stopRecording(false);
+        } else if (now - recordingStartedAt >= MAX_RECORDING_MS) {
+          stopRecording(!speechDetectedInTurn);
+        }
+      }, 100);
+    }
+
+    function stopRecording(cancel = false) {
+      cancelRecordingOnStop = cancel;
+      if (vadInterval) {
+        clearInterval(vadInterval);
+        vadInterval = null;
+      }
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      } else {
+        isRecording = false;
+        lblRec.textContent = mediaStream ? "aguardando" : "mic desligado";
+        btnStopRec.disabled = true;
+      }
+    }
+
+    // =========================================================================
+    // Escuta Passiva Local em Standby (apenas "Kiki" — custo 0 de API)
+    // =========================================================================
+
+    function startPassiveWakeWord() {
+      if (!SpeechRecognitionAPI) {
+        lblPassive.textContent = "indisponível";
+        lblPassiveHeard.textContent = "navegador não suporta SpeechRecognition (use Chrome/Edge)";
+        return;
+      }
+      if (passiveActive || currentState !== "standby" || isRecording) return;
+
+      // Libera o stream do MediaRecorder em standby para evitar conflito de microfone no Windows
+      releaseMediaStreamOnly();
+
+      passiveActive = true;
+      lblPassive.textContent = 'ouvindo "Kiki"';
+      lblPassiveHeard.textContent = 'aguardando você dizer "Kiki"...';
+
+      const rec = new SpeechRecognitionAPI();
+      rec.lang = "pt-BR";
+      rec.continuous = true;
+      rec.interimResults = true;
+
+      rec.onresult = (event) => {
+        if (currentState !== "standby" || Date.now() < passiveWakeCooldownUntil) return;
+
+        let combined = "";
+        let isFinal = false;
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          combined += event.results[i][0].transcript + " ";
+          if (event.results[i].isFinal) isFinal = true;
+        }
+
+        const clean = combined.trim();
+        if (clean) {
+          lblPassiveHeard.textContent = `"${clean}"`;
+        }
+
+        const match = clean.match(WAKE_WORD_REGEX);
+        if (!match) return;
+
+        const afterWake = clean.slice((match.index || 0) + match[0].length).trim();
+
+        // Se já falou "Kiki + comando completo" e finalizou a frase, envia direto
+        if (afterWake.length >= 4 && isFinal) {
+          passiveWakeCooldownUntil = Date.now() + 1500;
+          stopPassiveWakeWord();
+          playChime(740);
+          const normalized = `Kiki, ${afterWake}`;
+          addLog(`Wake word + comando: "${normalized}" (ouvido: "${clean}")`, "log-ok");
+          addChatMessage("didi", normalized, "wake word");
+          sendWs({ type: "wake_word", keyword: "kiki" });
+          sendWs({ type: "user_text", text: normalized });
+          return;
+        }
+
+        // Se falou só "Kiki" (mesmo em resultado parcial se finalizou, ou curto), aciona gravação Whisper
+        if (afterWake.length < 4) {
+          passiveWakeCooldownUntil = Date.now() + 1500;
+          stopPassiveWakeWord();
+          playChime(740);
+          addLog(`Palavra-chave "${match[0]}" detectada! Gravando comando...`, "log-ok");
+          sendWs({ type: "wake_word", keyword: "kiki" });
+        }
+      };
+
+      rec.onerror = (ev) => {
+        if (ev.error !== "no-speech" && ev.error !== "aborted") {
+          lblPassiveHeard.textContent = `erro: ${ev.error}`;
+          addLog(`Escuta passiva erro: ${ev.error}`, "log-err");
+        }
+      };
+
+      rec.onend = () => {
+        passiveRecognition = null;
+        if (passiveActive && currentState === "standby" && !isRecording) {
+          passiveActive = false;
+          setTimeout(() => startPassiveWakeWord(), 250);
+        } else {
+          passiveActive = false;
+          lblPassive.textContent = currentState === "sleeping" ? "desligado" : "pausado";
+        }
+      };
+
+      passiveRecognition = rec;
+      try {
+        rec.start();
+      } catch {
+        passiveActive = false;
+      }
+    }
+
+    function stopPassiveWakeWord() {
+      passiveActive = false;
+      if (passiveRecognition) {
+        try {
+          passiveRecognition.onend = null;
+          passiveRecognition.stop();
+        } catch {}
+        passiveRecognition = null;
+      }
+      lblPassive.textContent = currentState === "sleeping" ? "desligado" : "pausado";
+    }
+
+    // =========================================================================
+    // Reprodução de Áudio (Gemini TTS WAV + Fallback Navegador)
+    // =========================================================================
+
+    function stopAudioPlayback() {
+      if (currentAudio) {
+        currentAudio.onended = null;
+        currentAudio.onerror = null;
+        currentAudio.pause();
+        currentAudio = null;
+      }
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    /**
+     * Escuta leve durante `speaking` apenas por palavras-chave de interrupção
+     * ("pode parar", "tá bom", "chega", "silêncio", "já entendi").
+     * Inclui proteção contra auto-eco caso a própria frase da Kiki contenha a palavra.
+     */
+    function startSpeakingInterruptListener() {
+      if (!SpeechRecognitionAPI || currentState !== "speaking") return;
+      stopPassiveWakeWord();
+
+      passiveActive = true;
+      lblPassive.textContent = 'barge-in ("tá bom / para")';
+
+      const rec = new SpeechRecognitionAPI();
+      rec.lang = "pt-BR";
+      rec.continuous = true;
+      rec.interimResults = true;
+
+      rec.onresult = (event) => {
+        if (currentState !== "speaking") return;
+        let combined = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          combined += event.results[i][0].transcript + " ";
+        }
+        const clean = combined.trim();
+        const match = clean.match(INTERRUPT_WORD_REGEX);
+        if (!match) return;
+
+        // Proteção contra auto-interrupção se a própria Kiki estiver falando essa expressão
+        const matchedPhrase = match[0].toLowerCase();
+        if (lastAssistantText.toLowerCase().includes(matchedPhrase)) {
+          return;
+        }
+
+        stopPassiveWakeWord();
+        stopAudioPlayback();
+        addLog(`Interrupção por voz detectada ("${match[0]}")!`, "log-ok");
+        sendWs({ type: "interrupt" });
+      };
+
+      rec.onerror = () => {};
+      rec.onend = () => {
+        passiveRecognition = null;
+        if (passiveActive && currentState === "speaking") {
+          passiveActive = false;
+          setTimeout(() => startSpeakingInterruptListener(), 250);
+        } else {
+          passiveActive = false;
+        }
+      };
+
+      passiveRecognition = rec;
+      try {
+        rec.start();
+      } catch {
+        passiveActive = false;
+      }
+    }
+
+    function playBase64Audio(base64, mimeType) {
+      stopAudioPlayback();
+      stopPassiveWakeWord();
+
+      const audio = new Audio(`data:${mimeType};base64,${base64}`);
+      currentAudio = audio;
+
+      audio.onplaying = () => {
+        startSpeakingInterruptListener();
+      };
+
+      audio.onended = () => {
+        currentAudio = null;
+        stopPassiveWakeWord();
+        sendWs({ type: "playback_end" });
+      };
+
+      audio.onerror = () => {
+        currentAudio = null;
+        addLog("Erro ao reproduzir áudio; usando fallback local do navegador.", "log-err");
+        speakBrowserFallback(lastAssistantText);
+      };
+
+      audio.play().catch((err) => {
+        addLog(`Autoplay bloqueado (${err.message}); usando fallback local.`, "log-err");
+        speakBrowserFallback(lastAssistantText);
+      });
+    }
+
+    function speakBrowserFallback(text) {
+      if (!text || !("speechSynthesis" in window)) {
+        sendWs({ type: "playback_end" });
+        return;
+      }
+      stopAudioPlayback();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "pt-BR";
+      utter.onend = () => sendWs({ type: "playback_end" });
+      utter.onerror = () => sendWs({ type: "playback_end" });
+      window.speechSynthesis.speak(utter);
+    }
+
+    // =========================================================================
+    // WebSocket com o Cérebro
+    // =========================================================================
+
+    function connectWs() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/ws`);
+
+      ws.onopen = () => {
+        addLog("Conectado ao Cérebro via WebSocket.", "log-ok");
+        sendWs({
+          type: "hello",
+          deviceId: "voice-studio-pc",
+          clientType: "simulator",
+          protocolVersion: 1,
+          capabilities: { audio: true },
+        });
+      };
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+
+        switch (msg.type) {
+          case "welcome":
+            followUpWindowMs = msg.config?.followUpWindowMs || 5000;
+            lblSession.textContent = `sessão ${msg.sessionId.slice(0, 8)}`;
+            voiceSelect.innerHTML = "";
+            for (const v of msg.availableVoices || []) {
+              const opt = document.createElement("option");
+              opt.value = v.id;
+              opt.textContent = `${v.label} — ${v.description}`;
+              if (v.id === msg.voice) opt.selected = true;
+              voiceSelect.appendChild(opt);
+            }
+            updateUiState(msg.state, msg.mood);
+            addLog(`Sessão iniciada (voz padrão: ${msg.voice}).`);
+            break;
+
+          case "state": {
+            updateUiState(msg.state, msg.mood, msg.mode, msg.modeLocked, msg.followUp);
+            addLog(
+              `Estado -> ${msg.state} | humor=${msg.mood}` +
+                (msg.mode ? ` | modo=${msg.mode}${msg.modeLocked ? "[travado]" : ""}` : "") +
+                (msg.reason ? ` (${msg.reason})` : ""),
+            );
+
+            if (msg.state === "sleeping") {
+              stopAudioPlayback();
+              releaseMicrophone();
+            } else if (msg.state === "standby") {
+              stopRecording(true);
+              startPassiveWakeWord();
+            } else if (msg.state === "listening") {
+              startRecording(Boolean(msg.followUp));
+            } else if (msg.state === "thinking" || msg.state === "speaking") {
+              stopPassiveWakeWord();
+            }
+            break;
+          }
+
+          case "transcript":
+            addLog(`Whisper STT: "${msg.text}"`, "log-ok");
+            addChatMessage("didi", msg.text, "voz");
+            break;
+
+          case "assistant_text":
+            lastAssistantText = msg.text;
+            addLog(`Kiki (${msg.mood}/${msg.mode || "playful"}): ${msg.text}`, "log-kiki");
+            addChatMessage("kiki", msg.text, `${msg.mood} • ${msg.mode || "playful"}`);
+            break;
+
+          case "assistant_audio":
+            addLog(`Áudio recebido (${msg.voice}, ${msg.mimeType})`, "log-kiki");
+            playBase64Audio(msg.audioBase64, msg.mimeType);
+            break;
+
+          case "error":
+            addLog(`[${msg.code}] ${msg.message}`, "log-err");
+            if (msg.code === "TTS_ERROR" && lastAssistantText) {
+              speakBrowserFallback(lastAssistantText);
+            }
+            break;
+        }
+      };
+
+      ws.onclose = () => {
+        lblSession.textContent = "reconectando...";
+        addLog("WebSocket encerrado. Reconectando em 2s...", "log-err");
+        stopPassiveWakeWord();
+        stopRecording(true);
+        setTimeout(connectWs, 2000);
+      };
+    }
+
+    // =========================================================================
+    // Eventos da UI
+    // =========================================================================
+
+    btnWake.addEventListener("click", async () => {
+      // Pede permissão do microfone uma vez e libera o stream para o SpeechRecognition assumir em standby
+      const ok = await ensureMicrophone();
+      if (!ok) return;
+      releaseMediaStreamOnly();
+      playChime(540);
+      sendWs({ type: "wake" });
+    });
+
+    btnSleep.addEventListener("click", () => {
+      stopAudioPlayback();
+      sendWs({ type: "sleep", reason: "manual" });
+    });
+
+    btnDebugListen.addEventListener("click", () => {
+      playChime(740);
+      sendWs({ type: "wake_word", keyword: "debug_button" });
+    });
+
+    btnStopRec.addEventListener("click", () => {
+      speechDetectedInTurn = true;
+      stopRecording(false);
+    });
+
+    btnInterrupt.addEventListener("click", () => {
+      stopAudioPlayback();
+      sendWs({ type: "interrupt" });
+    });
+
+    voiceSelect.addEventListener("change", () => {
+      sendWs({ type: "set_voice", voice: voiceSelect.value });
+      previewMeta.textContent = `Voz ativa da sessão alterada para ${voiceSelect.value}.`;
+      addLog(`Voz da sessão alterada para: ${voiceSelect.value}`);
+    });
+
+    btnPreviewVoice.addEventListener("click", async () => {
+      const text = previewText.value.trim();
+      if (!text) {
+        previewMeta.textContent = "Digite alguma frase para testar a voz.";
+        return;
+      }
+
+      btnPreviewVoice.disabled = true;
+      btnPreviewVoice.textContent = "Gerando áudio...";
+      previewMeta.textContent = `Sintetizando "${voiceSelect.value}" (${previewMode.value})...`;
+
+      try {
+        const res = await fetch("/api/tts-preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            voice: voiceSelect.value,
+            mode: previewMode.value,
+            text,
+          }),
+        });
+
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error || `HTTP ${res.status}`);
+        }
+
+        const provider = res.headers.get("X-TTS-Provider") || "gemini-tts";
+        const latency = res.headers.get("X-TTS-Latency-Ms") || "?";
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+
+        stopAudioPlayback();
+        const audio = new Audio(url);
+        currentAudio = audio;
+        previewMeta.textContent = `Tocando ${voiceSelect.value} • ${provider} (${latency} ms)`;
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          previewMeta.textContent = `Pronto • ${voiceSelect.value} (${latency} ms)`;
+        };
+        await audio.play();
+      } catch (err) {
+        previewMeta.textContent = `Erro: ${err.message}`;
+        addLog(`Erro no preview da voz: ${err.message}`, "log-err");
+      } finally {
+        btnPreviewVoice.disabled = false;
+        btnPreviewVoice.textContent = "Testar voz";
+      }
+    });
+
+    function sendTextFallback() {
+      const text = txtInput.value.trim();
+      if (!text) return;
+      txtInput.value = "";
+      addChatMessage("didi", text, "texto");
+      if (currentState === "sleeping") sendWs({ type: "wake" });
+      if (currentState === "standby" || currentState === "sleeping") {
+        sendWs({ type: "wake_word", keyword: "text_input" });
+      }
+      sendWs({ type: "user_text", text });
+    }
+
+    btnSendText.addEventListener("click", sendTextFallback);
+    txtInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendTextFallback();
+    });
+
+    window.addEventListener("keydown", (e) => {
+      const typing =
+        document.activeElement === txtInput || document.activeElement === previewText;
+      if (e.code === "Space" && !typing && !btnInterrupt.disabled) {
+        e.preventDefault();
+        btnInterrupt.click();
+      }
+    });
+
+    connectWs();
+  </script>
+</body>
+</html>
