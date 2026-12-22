@@ -10,12 +10,22 @@ import { GeminiProvider } from "../brain/providers/geminiProvider.js";
 import { GroqProvider } from "../brain/providers/groqProvider.js";
 import { MockLLMProvider } from "../brain/providers/mockProvider.js";
 import type { LLMProvider } from "../brain/types.js";
+import { GeminiTtsProvider } from "../voice/geminiTtsProvider.js";
+import { GoogleCloudTtsProvider } from "../voice/googleCloudTtsProvider.js";
+import { GroqSttProvider } from "../voice/groqSttProvider.js";
+import {
+  DEFAULT_KIKI_VOICE,
+  type STTProvider,
+  type TTSProvider,
+} from "../voice/types.js";
 
 /**
  * Carrega o arquivo .env local usando a API nativa do Node.js 22
  * (sem precisar instalar bibliotecas extras como dotenv).
  */
-export function loadLocalEnv(envPath: string = resolve(process.cwd(), ".env")): void {
+export function loadLocalEnv(
+  envPath: string = resolve(process.cwd(), ".env"),
+): void {
   try {
     process.loadEnvFile(envPath);
   } catch {
@@ -90,4 +100,54 @@ export function createRouterFromEnv(env: NodeJS.ProcessEnv = process.env): {
     router: new LLMRouter({ providers: ordered, timeoutMs }),
     activeProviders: ordered.map((p) => `${p.name}(${p.model})`),
   };
+}
+
+/**
+ * Instancia os provedores de voz (STT e TTS) a partir do ambiente.
+ * - STT: Groq Whisper (`whisper-large-v3-turbo`) quando GROQ_API_KEY estiver presente.
+ * - TTS: prioriza Google Cloud TTS (Chirp 3: HD — 1M chars/mês grátis) quando
+ *   GOOGLE_CLOUD_TTS_API_KEY estiver configurada; caso contrário usa Gemini TTS.
+ */
+export function createVoiceProvidersFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): {
+  stt?: STTProvider;
+  tts?: TTSProvider;
+  defaultVoice: string;
+} {
+  const groqKey = env.GROQ_API_KEY?.trim();
+  const cloudTtsKey = env.GOOGLE_CLOUD_TTS_API_KEY?.trim();
+  const geminiKey = env.GEMINI_API_KEY?.trim();
+
+  const stt = groqKey
+    ? new GroqSttProvider({
+        apiKey: groqKey,
+        model: env.GROQ_STT_MODEL?.trim() || undefined,
+      })
+    : undefined;
+
+  let tts: TTSProvider | undefined;
+  if (cloudTtsKey) {
+    tts = new GoogleCloudTtsProvider({
+      apiKey: cloudTtsKey,
+      maxMonthlyChars: env.TTS_MAX_MONTHLY_CHARS
+        ? Number(env.TTS_MAX_MONTHLY_CHARS)
+        : undefined,
+    });
+  } else if (geminiKey) {
+    tts = new GeminiTtsProvider({
+      apiKey: geminiKey,
+      models: env.GEMINI_TTS_MODEL?.trim()
+        ? [
+            env.GEMINI_TTS_MODEL.trim(),
+            "gemini-3.8-flash-tts",
+            "gemini-3.1-flash-tts-preview",
+          ].filter((v, i, arr) => arr.indexOf(v) === i)
+        : undefined,
+    });
+  }
+
+  const defaultVoice = env.KIKI_VOICE?.trim() || DEFAULT_KIKI_VOICE;
+
+  return { stt, tts, defaultVoice };
 }
