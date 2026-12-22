@@ -1,17 +1,36 @@
 import { z } from "zod";
 
+/**
+ * Contrato oficial de comunicação WebSocket (Corpo <-> Cérebro).
+ *
+ * Princípio "Contract-First": este arquivo é a única fonte de verdade.
+ * O Zod valida todas as mensagens em tempo de execução e gera os tipos
+ * TypeScript automaticamente, garantindo segurança entre simulador, ESP32 e backend.
+ */
 export const PROTOCOL_VERSION = 1 as const;
 
+// ============================================================================
+// Domínios do Assistente (Estado, Atividade e Humor)
+// ============================================================================
+
+/**
+ * Ciclo de vida operacional do dispositivo (máquina de estados finita).
+ * O dispositivo ocupa apenas um estado por vez.
+ */
 export const AssistantStateSchema = z.enum([
-  "sleeping",
-  "standby",
-  "listening",
-  "thinking",
-  "speaking",
-  "error",
+  "sleeping", // Modo soneca / economia de bateria (acorda via toque 'wake')
+  "standby", // Acordado na mesa, ouvindo localmente apenas a palavra-chave
+  "listening", // Captando fala do usuário (após palavra-chave ou janela de 5s)
+  "thinking", // Processando na IA ou executando ferramenta (pode trazer 'activity')
+  "speaking", // Reproduzindo resposta (aceita 'interrupt' / barge-in)
+  "error", // Falha temporária; retorna para standby após feedback
 ]);
 export type AssistantState = z.infer<typeof AssistantStateSchema>;
 
+/**
+ * Atividade opcional exibida durante o estado 'thinking' para enriquecer
+ * o feedback visual da carinha (ex.: pesquisando na web ou lendo e-mail).
+ */
 export const AssistantActivitySchema = z.enum([
   "searching_web",
   "reading_email",
@@ -20,6 +39,9 @@ export const AssistantActivitySchema = z.enum([
 ]);
 export type AssistantActivity = z.infer<typeof AssistantActivitySchema>;
 
+/**
+ * Emoção / expressão facial do assistente, independente do estado operacional.
+ */
 export const AssistantMoodSchema = z.enum([
   "neutral",
   "happy",
@@ -32,50 +54,71 @@ export const AssistantMoodSchema = z.enum([
 ]);
 export type AssistantMood = z.infer<typeof AssistantMoodSchema>;
 
+/** Identifica qual tipo de "Corpo" está conectado ao Cérebro. */
 export const ClientTypeSchema = z.enum(["simulator", "esp32", "cli"]);
 export type ClientType = z.infer<typeof ClientTypeSchema>;
 
-// --- Client -> Server Messages ---
+// ============================================================================
+// Mensagens: Cliente (Corpo) -> Servidor (Cérebro)
+// ============================================================================
 
 export const ClientMessageSchema = z.discriminatedUnion("type", [
+  /** Handshake inicial obrigatório para registrar o dispositivo na sessão. */
   z.object({
     type: z.literal("hello"),
     deviceId: z.string().min(1),
     clientType: ClientTypeSchema,
     protocolVersion: z.literal(PROTOCOL_VERSION),
   }),
+
+  /** Keep-alive para checar latência e manter o túnel WebSocket ativo. */
   z.object({
     type: z.literal("ping"),
     ts: z.number().optional(),
   }),
+
+  /** Toque/botão físico ou virtual para tirar o assistente de 'sleeping'. */
   z.object({
     type: z.literal("wake"),
   }),
+
+  /** Coloca o assistente explicitamente em modo soneca ('sleeping'). */
   z.object({
     type: z.literal("sleep"),
     reason: z.enum(["user_command", "idle_timeout", "manual"]).optional(),
   }),
+
+  /** Disparado pelo cliente quando a palavra-chave é reconhecida em 'standby'. */
   z.object({
     type: z.literal("wake_word"),
     keyword: z.string().min(1).optional(),
   }),
+
+  /** Sinaliza o fim da captura de voz ou expiração da janela de escuta. */
   z.object({
     type: z.literal("listen_stop"),
     reason: z.enum(["speech_end", "follow_up_timeout", "manual"]).optional(),
   }),
+
+  /** Entrada textual do usuário (usada em testes, Etapa 1 e fallback sem microfone). */
   z.object({
     type: z.literal("user_text"),
     text: z.string().trim().min(1),
   }),
+
+  /** Interrupção da fala do assistente pelo usuário (barge-in). */
   z.object({
     type: z.literal("interrupt"),
   }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
-// --- Server -> Client Messages ---
+// ============================================================================
+// Mensagens: Servidor (Cérebro) -> Cliente (Corpo)
+// ============================================================================
 
 export const ServerMessageSchema = z.discriminatedUnion("type", [
+  /** Resposta ao 'hello' com o ID da sessão, estado inicial e tempos configurados. */
   z.object({
     type: z.literal("welcome"),
     sessionId: z.string(),
@@ -87,11 +130,15 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
       standbyTimeoutMs: z.number().int().positive(),
     }),
   }),
+
+  /** Resposta ao 'ping' com timestamp do servidor. */
   z.object({
     type: z.literal("pong"),
     ts: z.number().optional(),
     serverTs: z.number(),
   }),
+
+  /** Notifica o Corpo sobre qualquer mudança de estado, humor ou atividade. */
   z.object({
     type: z.literal("state"),
     state: AssistantStateSchema,
@@ -100,12 +147,16 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     followUp: z.boolean().optional(),
     reason: z.string().optional(),
   }),
+
+  /** Texto gerado pelo assistente acompanhado do humor para sincronizar a carinha. */
   z.object({
     type: z.literal("assistant_text"),
     text: z.string(),
     mood: AssistantMoodSchema,
     activity: AssistantActivitySchema.optional(),
   }),
+
+  /** Erro estruturado para evitar quedas silenciosas ou mensagens inválidas. */
   z.object({
     type: z.literal("error"),
     code: z.string(),

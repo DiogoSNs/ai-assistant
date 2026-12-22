@@ -11,14 +11,24 @@ import {
 } from "./session/sessionManager.js";
 
 export interface RegisterRoutesOptions {
+  /** Adaptador de WebSocket específico do runtime (Node.js local ou Cloudflare Workers). */
   upgradeWebSocket: UpgradeWebSocket;
+  /** Sobrescrita opcional dos tempos da sessão (útil em testes automatizados). */
   sessionConfig?: Partial<SessionConfig>;
 }
 
+/**
+ * Registra as rotas HTTP e WebSocket do Cérebro em uma instância Hono.
+ *
+ * Mantemos este módulo 100% independente do Node.js (sem importar APIs exclusivas
+ * de servidor local), permitindo reutilizar exatamente as mesmas rotas quando
+ * fizermos o deploy 24/7 na nuvem (Etapa 6).
+ */
 export function registerRoutes(
   app: Hono,
   { upgradeWebSocket, sessionConfig }: RegisterRoutesOptions,
 ): Hono {
+  // Endpoint simples de monitoramento e verificação de saúde do serviço
   app.get("/health", (c) => {
     return c.json({
       status: "ok",
@@ -27,6 +37,7 @@ export function registerRoutes(
     });
   });
 
+  // Canal principal em tempo real entre o Corpo (simulador/ESP32) e o Cérebro
   app.get(
     "/ws",
     upgradeWebSocket(() => {
@@ -43,6 +54,7 @@ export function registerRoutes(
         onMessage(event, ws) {
           if (!session) return;
 
+          // Frames binários ficam reservados para o pipeline de voz (Etapa 2)
           if (typeof event.data !== "string") {
             ws.send(
               JSON.stringify({
@@ -54,6 +66,7 @@ export function registerRoutes(
             return;
           }
 
+          // 1. Faz o parse seguro do JSON recebido
           let raw: unknown;
           try {
             raw = JSON.parse(event.data);
@@ -68,6 +81,7 @@ export function registerRoutes(
             return;
           }
 
+          // 2. Valida o payload contra o contrato oficial (Zod)
           const parsed = ClientMessageSchema.safeParse(raw);
           if (!parsed.success) {
             ws.send(
@@ -85,6 +99,7 @@ export function registerRoutes(
             return;
           }
 
+          // 3. Delega o evento validado para a máquina de estados da sessão
           session.handleMessage(parsed.data);
         },
 
