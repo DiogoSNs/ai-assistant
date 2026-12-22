@@ -1,0 +1,70 @@
+import type { z } from "zod";
+import type { AssistantActivity } from "../protocol/messages.js";
+
+// ============================================================================
+// Tipos do Motor de Ferramentas (Tool Calling / base pronta para MCP)
+// ============================================================================
+
+/** Coordenadas/cidade atuais informadas pelo dispositivo (navegador ou Cloudflare). */
+export interface DeviceLocation {
+  latitude: number;
+  longitude: number;
+  city?: string;
+}
+
+/** Contexto de execução injetado em cada ferramenta durante uma conversa. */
+export interface ToolExecutionContext {
+  /** Localização em tempo real do dispositivo (se disponível). */
+  location?: DeviceLocation;
+  /** Cidade padrão do perfil (ex.: "Apucarana, Paraná") usada como fallback. */
+  defaultCity?: string;
+  /** Fuso horário IANA (padrão: "America/Sao_Paulo"). */
+  timeZone: string;
+  /** Agenda um timer/lembrete proativo na sessão ativa. */
+  scheduleTimer?: (delayMs: number, label: string) => void;
+  /** AbortSignal de timeout/cancelamento. */
+  signal: AbortSignal;
+}
+
+/** Schema JSON simplificado enviado aos provedores de LLM (Groq / Gemini). */
+export interface ToolJsonSchema {
+  type: "object";
+  properties: Record<
+    string,
+    {
+      type: "string" | "number" | "integer" | "boolean";
+      description: string;
+      enum?: string[];
+    }
+  >;
+  required?: string[];
+}
+
+/** Definição de uma ferramenta plugável na Kiki. */
+export interface ToolDefinition<TArgs = Record<string, unknown>> {
+  readonly name: string;
+  readonly description: string;
+  /** Atividade opcional emitida no WebSocket enquanto a ferramenta executa. */
+  readonly activity?: AssistantActivity;
+  /** Schema JSON enviado ao modelo para decidir argumentos. */
+  readonly jsonSchema: ToolJsonSchema;
+  /** Schema Zod usado para validar argumentos antes da execução real. */
+  readonly argsSchema: z.ZodType<TArgs, z.ZodTypeDef, unknown>;
+  execute(args: TArgs, ctx: ToolExecutionContext): Promise<string>;
+}
+
+/** Declaração resumida de ferramenta enviada aos LLMProviders. */
+export interface LLMToolSpec {
+  name: string;
+  description: string;
+  parameters: ToolJsonSchema;
+}
+
+/** Pedido de execução de ferramenta retornado pela LLM. */
+export interface LLMToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  /** Assinatura de raciocínio preservada para modelos Gemini 3.x com Tool Calling. */
+  thoughtSignature?: string;
+}
