@@ -3,23 +3,22 @@ import {
   AssistantMoodSchema,
   PersonaModeSchema,
   type AssistantMood,
-  type PersonaMode,
 } from "../protocol/messages.js";
+import type { LLMToolCall, LLMToolSpec } from "../tools/types.js";
 
 // ============================================================================
-// Tipos do Cérebro (LLM Provider, Mensagens de Chat e Saída Estruturada)
+// Tipos do Cérebro (LLM Provider, Mensagens de Chat, Tool Calling e JSON)
 // ============================================================================
 
-/** Mensagem genérica de conversa enviada aos provedores de LLM. */
-export interface ChatMessage {
-  role: "system" | "user" | "assistant";
-  content: string;
-}
+/** Mensagem de conversa enviada aos provedores de LLM (incluindo turnos de ferramentas). */
+export type ChatMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string; toolCalls?: LLMToolCall[] }
+  | { role: "tool"; toolCallId: string; toolName: string; content: string };
 
 /**
- * Formato estruturado esperado de toda resposta da LLM.
- * Validar com Zod garante que a Kiki nunca quebre o contrato de humores/modos
- * mesmo se o modelo devolver algo fora do esperado.
+ * Formato estruturado esperado de toda resposta final da LLM.
+ * Validar com Zod garante que a Kiki nunca quebre o contrato de humores/modos.
  */
 export const BrainReplySchema = z.object({
   text: z.string().trim().min(1),
@@ -28,9 +27,14 @@ export const BrainReplySchema = z.object({
 });
 export type BrainReply = z.infer<typeof BrainReplySchema>;
 
+/** Retorno de uma chamada à LLM: ou resposta final, ou pedido de ferramentas. */
+export type LLMProviderOutput =
+  | { kind: "reply"; reply: BrainReply }
+  | { kind: "tool_calls"; toolCalls: LLMToolCall[]; assistantText?: string };
+
 /** Resultado completo retornado pelo LLMRouter (útil para logs e latência). */
 export interface LLMGenerationResult {
-  reply: BrainReply;
+  output: LLMProviderOutput;
   provider: string;
   model: string;
   latencyMs: number;
@@ -38,7 +42,7 @@ export interface LLMGenerationResult {
 
 /**
  * Interface comum (padrão Adapter/Strategy) para qualquer provedor de IA.
- * Permite plugar Groq, Gemini, Cloudflare Workers AI ou Mock sem mudar a sessão.
+ * Suporta tanto respostas diretas quanto Tool Calling nativo.
  */
 export interface LLMProvider {
   readonly name: string;
@@ -46,12 +50,13 @@ export interface LLMProvider {
   generate(
     messages: ChatMessage[],
     signal: AbortSignal,
-  ): Promise<BrainReply>;
+    tools?: LLMToolSpec[],
+  ): Promise<LLMProviderOutput>;
 }
 
 /**
  * Faz o parse seguro de uma string JSON vinda da LLM (inclusive se vier
- * envolvida em blocos ```json ... ```) e valida contra o BrainReplySchema.
+ * envolvida em blocos ```json ... ``` ou texto ao redor) e valida com Zod.
  */
 export function parseBrainReplyJson(
   rawText: string,
@@ -63,14 +68,24 @@ export function parseBrainReplyJson(
     .replace(/\s*```$/i, "")
     .trim();
 
-  try {
-    const parsed = JSON.parse(cleaned);
-    const validated = BrainReplySchema.safeParse(parsed);
-    if (validated.success) {
-      return validated.data;
+  // Tenta JSON direto ou extrai o primeiro objeto JSON balanceado do texto
+  const candidates = [cleaned];
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(cleaned.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      const validated = BrainReplySchema.safeParse(parsed);
+      if (validated.success) {
+        return validated.data;
+      }
+    } catch {
+      // Tenta próximo candidato
     }
-  } catch {
-    // Fallback seguro: se o modelo respondeu texto puro, ainda entregamos a fala
   }
 
   return {

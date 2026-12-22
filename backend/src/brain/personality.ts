@@ -1,4 +1,5 @@
 import type { PersonaMode } from "../protocol/messages.js";
+import { formatBrazilianDateTime } from "../tools/dateTimeTool.js";
 import type { UserProfile } from "./memory.js";
 
 // ============================================================================
@@ -169,9 +170,11 @@ export function buildSystemPrompt(params: {
   profile: UserProfile;
   currentMode: PersonaMode;
   modeLocked: boolean;
+  timeZone?: string;
 }): string {
-  const { profile, currentMode, modeLocked } = params;
+  const { profile, currentMode, modeLocked, timeZone = "America/Sao_Paulo" } = params;
   const activeDef = PERSONA_MODES[currentMode];
+  const nowInfo = formatBrazilianDateTime(new Date(), timeZone);
 
   const modesGuide = Object.values(PERSONA_MODES)
     .map(
@@ -193,13 +196,18 @@ Regras de transição automática:
 
   return `Você é a ${ASSISTANT_NAME}, uma assistente pessoal feminina inteligente que vive na mesa do usuário como uma companheira virtual.
 
+CONTEXTO ATUAL:
+- Data e hora agora: ${nowInfo.weekday}, ${nowInfo.dateFormatted}, ${nowInfo.timeFormatted} (${nowInfo.timeZone})
+
 PERFIL DO USUÁRIO:
 ${formatCompactUserProfile(profile)}
 
 REGRAS DE FALA (MUITO IMPORTANTES):
 - Responda sempre em português do Brasil natural, como se estivesse FALANDO em voz alta.
+- A entrada do usuário geralmente vem de transcrição de voz e pode conter pequenos erros fonéticos; interprete pela intenção sem ficar corrigindo ortografia.
 - Seja concisa: geralmente 1 a 3 frases curtas (só se estenda se o ${profile.nickname} pedir detalhes).
 - Use pontuação expressiva e ritmo natural de fala falada (vírgulas para pausas leves, reticências "..." para suspense/reflexão, pontos de exclamação e interrogação quando fizer sentido, e interjeições brasileiras naturais como "Opa!", "Olha só...", "Nossa!" nos modos leves/criativos — sempre sem exagero e mantendo sobriedade nos modos Séria e Foco). Isso ajuda o sintetizador de voz (Chirp 3) a soar bem humano e emotivo.
+- Quando usar ferramentas (clima, busca na web, timer, data/hora), transforme os dados retornados em uma fala natural e direta (sem ler URLs nem JSON).
 - NUNCA use markdown (sem **negrito**, sem listas com asteriscos, sem blocos de código), emojis, travessões (—) ou clichês artificiais de IA na fala.
 - Se o ${profile.nickname} perguntar quais modos você tem ou como ativar/travar algum modo, cite sempre os nomes em português (Descontraída, Séria, Criativa, Foco e Tranquila) com seus respectivos comandos, sem falar os IDs em inglês.
 
@@ -209,6 +217,6 @@ ${modesGuide}
 ${modePolicy}
 
 FORMATO DE RESPOSTA OBRIGATÓRIO:
-Responda EXCLUSIVAMENTE com um objeto JSON válido (sem texto antes ou depois), seguindo exatamente esta estrutura:
+Quando for responder ao usuário (sem chamar ferramenta), responda EXCLUSIVAMENTE com um objeto JSON válido como texto (nunca chame uma ferramenta chamada "json"), seguindo exatamente esta estrutura:
 {"text": "sua resposta falada aqui", "mood": "neutral|happy|curious|focused|surprised|confused|sad|tired", "mode": "playful|serious|creative|focus|chill"}`;
 }

@@ -1,4 +1,10 @@
-import type { AssistantMood, PersonaMode } from "../protocol/messages.js";
+import type {
+  AssistantActivity,
+  AssistantMood,
+  PersonaMode,
+} from "../protocol/messages.js";
+import type { ToolRegistry } from "../tools/registry.js";
+import type { DeviceLocation } from "../tools/types.js";
 import type { LLMRouter } from "./llmRouter.js";
 import {
   ConversationMemory,
@@ -14,10 +20,25 @@ import {
 } from "./personality.js";
 import type { ChatMessage } from "./types.js";
 
+const MAX_TOOL_ITERATIONS = 3;
+const TOOL_TIMEOUT_MS = 10_000;
+
 export interface BrainServiceOptions {
   router: LLMRouter;
   profile?: UserProfile;
   memoryLimit?: number;
+  /** Registro opcional de ferramentas (Bloco 3A/3B/3C e futuros servidores MCP). */
+  tools?: ToolRegistry;
+  timeZone?: string;
+}
+
+export interface RespondRuntimeOptions {
+  /** Localização em tempo real do dispositivo (usada pelo clima/contexto). */
+  location?: DeviceLocation;
+  /** Callback disparado sempre que a Kiki acionar uma ferramenta com atividade visual. */
+  onActivity?: (activity: AssistantActivity, toolName: string) => void;
+  /** Callback para agendar timers/lembretes na sessão ativa. */
+  scheduleTimer?: (delayMs: number, label: string) => void;
 }
 
 export interface BrainTurnResult {
@@ -25,6 +46,8 @@ export interface BrainTurnResult {
   mood: AssistantMood;
   mode: PersonaMode;
   modeLocked: boolean;
+  activity?: AssistantActivity;
+  toolsUsed: string[];
   provider: string;
   latencyMs: number;
 }
@@ -36,6 +59,7 @@ export interface BrainTurnResult {
  * - Memória de curto prazo (10 últimas mensagens, preservadas entre sonecas);
  * - Perfil fixo do Didi;
  * - Máquina de modos de personalidade (troca automática + trava manual + reset ao dormir);
+ * - Loop de Tool Calling (máx. 3 iterações) com feedback de `activity` em tempo real;
  * - Chamada resiliente ao LLMRouter (Groq -> Gemini).
  */
 export class BrainService {
@@ -45,11 +69,15 @@ export class BrainService {
   private readonly router: LLMRouter;
   private readonly profile: UserProfile;
   private readonly memory: ConversationMemory;
+  private readonly tools?: ToolRegistry;
+  private readonly timeZone: string;
 
   constructor(options: BrainServiceOptions) {
     this.router = options.router;
     this.profile = options.profile ?? DEFAULT_USER_PROFILE;
     this.memory = new ConversationMemory(options.memoryLimit);
+    this.tools = options.tools;
+    this.timeZone = options.timeZone ?? "America/Sao_Paulo";
   }
 
   /**
@@ -67,8 +95,11 @@ export class BrainService {
     return this.memory.size();
   }
 
-  /** Processa uma fala do usuário e devolve resposta, humor e modo atualizado. */
-  public async respond(userText: string): Promise<BrainTurnResult> {
+  /** Processa uma fala do usuário, executando ferramentas se a IA solicitar. */
+  public async respond(
+    userText: string,
+    runtime: RespondRuntimeOptions = {},
+  ): Promise<BrainTurnResult> {
     // 1. Verifica comando explícito de limpeza de memória ("kiki apagar / esquecer isso / nova conversa")
     if (isClearMemoryCommand(userText)) {
       this.memory.clear();
@@ -77,6 +108,7 @@ export class BrainService {
         mood: "happy",
         mode: this.currentMode,
         modeLocked: this.modeLocked,
+        toolsUsed: [],
         provider: "local-command",
         latencyMs: 0,
       };
@@ -90,11 +122,12 @@ export class BrainService {
       this.modeLocked = explicitLock !== DEFAULT_PERSONA_MODE;
     }
 
-    // 3. Monta o histórico completo (System Prompt atualizado + 10 últimas mensagens + fala atual)
+    // 3. Monta o histórico completo (System Prompt + 10 últimas mensagens + fala atual)
     const systemPrompt = buildSystemPrompt({
       profile: this.profile,
       currentMode: this.currentMode,
       modeLocked: this.modeLocked,
+      timeZone: this.timeZone,
     });
 
     const messages: ChatMessage[] = [
@@ -103,26 +136,99 @@ export class BrainService {
       { role: "user", content: userText },
     ];
 
-    // 4. Consulta o LLMRouter (com timeout e fallback automático)
-    const result = await this.router.generate(messages);
+    const toolSpecs = this.tools?.hasTools() ? this.tools.getSpecs() : undefined;
+    const defaultCity = [
+      this.profile.location?.city,
+      this.profile.location?.state,
+    ]
+      .filter(Boolean)
+      .join(", ");
 
-    // 5. Atualiza o modo automaticamente se NÃO estiver travado pelo usuário
-    if (!this.modeLocked && result.reply.mode) {
-      this.currentMode = result.reply.mode;
+    const toolsUsed: string[] = [];
+    let lastActivity: AssistantActivity | undefined;
+    let totalLatencyMs = 0;
+    let lastProvider = "unknown";
+
+    // 4. Loop de agente (etapa 0 permite chamar 1 ou mais ferramentas em paralelo;
+    //    etapa 1 sintetiza a resposta final em JSON estrito sem risco de tool falsa "json")
+    for (let step = 0; step <= MAX_TOOL_ITERATIONS; step++) {
+      const canCallTools = Boolean(toolSpecs && step === 0);
+      const generation = await this.router.generate(
+        messages,
+        canCallTools ? toolSpecs : undefined,
+      );
+
+      totalLatencyMs += generation.latencyMs;
+      lastProvider = generation.provider;
+
+      if (generation.output.kind === "reply") {
+        const reply = generation.output.reply;
+
+        // Atualiza o modo automaticamente se NÃO estiver travado pelo usuário
+        if (!this.modeLocked && reply.mode) {
+          this.currentMode = reply.mode;
+        }
+
+        // Registra apenas o turno final na memória deslizante (mantém no máximo 10 mensagens)
+        this.memory.add("user", userText);
+        this.memory.add("assistant", reply.text);
+
+        return {
+          text: reply.text,
+          mood: reply.mood,
+          mode: this.currentMode,
+          modeLocked: this.modeLocked,
+          activity: lastActivity,
+          toolsUsed,
+          provider: lastProvider,
+          latencyMs: totalLatencyMs,
+        };
+      }
+
+      // Modelo pediu para executar uma ou mais ferramentas
+      const toolCalls = generation.output.toolCalls;
+      messages.push({
+        role: "assistant",
+        content: generation.output.assistantText ?? "",
+        toolCalls,
+      });
+
+      for (const call of toolCalls) {
+        toolsUsed.push(call.name);
+        const activity = this.tools?.getActivity(call.name);
+        if (activity) {
+          lastActivity = activity;
+          runtime.onActivity?.(activity, call.name);
+        }
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), TOOL_TIMEOUT_MS);
+        let resultText: string;
+
+        try {
+          resultText = this.tools
+            ? await this.tools.execute(call, {
+                location: runtime.location,
+                defaultCity: defaultCity || undefined,
+                timeZone: this.timeZone,
+                scheduleTimer: runtime.scheduleTimer,
+                signal: controller.signal,
+              })
+            : JSON.stringify({ error: "Nenhuma ferramenta registrada." });
+        } finally {
+          clearTimeout(timer);
+        }
+
+        messages.push({
+          role: "tool",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: resultText,
+        });
+      }
     }
 
-    // 6. Registra o turno na memória deslizante (mantém no máximo 10 mensagens)
-    this.memory.add("user", userText);
-    this.memory.add("assistant", result.reply.text);
-
-    return {
-      text: result.reply.text,
-      mood: result.reply.mood,
-      mode: this.currentMode,
-      modeLocked: this.modeLocked,
-      provider: result.provider,
-      latencyMs: result.latencyMs,
-    };
+    throw new Error("Limite máximo de chamadas de ferramentas atingido.");
   }
 
   /** Retorna o rótulo amigável do modo atual (útil para logs/CLI). */

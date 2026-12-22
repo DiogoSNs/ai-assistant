@@ -1,3 +1,4 @@
+import type { LLMToolSpec } from "../tools/types.js";
 import type {
   ChatMessage,
   LLMGenerationResult,
@@ -31,7 +32,10 @@ export class LLMRouter {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
-  public async generate(messages: ChatMessage[]): Promise<LLMGenerationResult> {
+  public async generate(
+    messages: ChatMessage[],
+    tools?: LLMToolSpec[],
+  ): Promise<LLMGenerationResult> {
     const errors: string[] = [];
 
     for (const provider of this.providers) {
@@ -40,9 +44,9 @@ export class LLMRouter {
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
       try {
-        const reply = await provider.generate(messages, controller.signal);
+        const output = await provider.generate(messages, controller.signal, tools);
         return {
-          reply,
+          output,
           provider: provider.name,
           model: provider.model,
           latencyMs: Date.now() - startedAt,
