@@ -58,6 +58,16 @@ export type AssistantMood = z.infer<typeof AssistantMoodSchema>;
 export const ClientTypeSchema = z.enum(["simulator", "esp32", "cli"]);
 export type ClientType = z.infer<typeof ClientTypeSchema>;
 
+/** Modos de personalidade adaptativa da Kiki (ADR #002). */
+export const PersonaModeSchema = z.enum([
+  "playful", // Padrão: descontraída, natural, piadas só quando surgir brecha
+  "serious", // Calma, organizada, confiante e objetiva (assuntos importantes)
+  "creative", // Curiosa e colaborativa para brainstorming e ideias de projetos
+  "focus", // Ultra-direta (1 frase curta, só fatos e ações)
+  "chill", // Tranquila, acolhedora e empática (ritmo leve)
+]);
+export type PersonaMode = z.infer<typeof PersonaModeSchema>;
+
 // ============================================================================
 // Mensagens: Cliente (Corpo) -> Servidor (Cérebro)
 // ============================================================================
@@ -138,21 +148,25 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     serverTs: z.number(),
   }),
 
-  /** Notifica o Corpo sobre qualquer mudança de estado, humor ou atividade. */
+  /** Notifica o Corpo sobre qualquer mudança de estado, humor, modo ou atividade. */
   z.object({
     type: z.literal("state"),
     state: AssistantStateSchema,
     mood: AssistantMoodSchema,
+    mode: PersonaModeSchema.optional(),
+    modeLocked: z.boolean().optional(),
     activity: AssistantActivitySchema.optional(),
     followUp: z.boolean().optional(),
     reason: z.string().optional(),
   }),
 
-  /** Texto gerado pelo assistente acompanhado do humor para sincronizar a carinha. */
+  /** Texto gerado pelo assistente acompanhado do humor e modo para sincronizar a carinha. */
   z.object({
     type: z.literal("assistant_text"),
     text: z.string(),
     mood: AssistantMoodSchema,
+    mode: PersonaModeSchema.optional(),
+    modeLocked: z.boolean().optional(),
     activity: AssistantActivitySchema.optional(),
   }),
 
