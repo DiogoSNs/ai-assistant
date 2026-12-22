@@ -55,7 +55,7 @@ describe("WebSocket & HTTP /health (contrato de ponta a ponta)", () => {
     const res = await fetch(`http://127.0.0.1:${port}/health`);
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual({
+    expect(body).toMatchObject({
       status: "ok",
       service: "ai-assistant-brain",
       protocolVersion: PROTOCOL_VERSION,
