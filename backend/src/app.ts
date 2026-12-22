@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
+import type { BrainService } from "./brain/brainService.js";
 import {
   ClientMessageSchema,
   PROTOCOL_VERSION,
@@ -15,6 +16,8 @@ export interface RegisterRoutesOptions {
   upgradeWebSocket: UpgradeWebSocket;
   /** Sobrescrita opcional dos tempos da sessão (útil em testes automatizados). */
   sessionConfig?: Partial<SessionConfig>;
+  /** Fábrica que cria uma instância do Cérebro (Kiki) para cada conexão WebSocket. */
+  createBrain?: () => BrainService;
 }
 
 /**
@@ -26,7 +29,7 @@ export interface RegisterRoutesOptions {
  */
 export function registerRoutes(
   app: Hono,
-  { upgradeWebSocket, sessionConfig }: RegisterRoutesOptions,
+  { upgradeWebSocket, sessionConfig, createBrain }: RegisterRoutesOptions,
 ): Hono {
   // Endpoint simples de monitoramento e verificação de saúde do serviço
   app.get("/health", (c) => {
@@ -48,7 +51,10 @@ export function registerRoutes(
           const send = (message: ServerMessage) => {
             ws.send(JSON.stringify(message));
           };
-          session = new AssistantSession(send, sessionConfig);
+          session = new AssistantSession(send, {
+            config: sessionConfig,
+            brain: createBrain?.(),
+          });
         },
 
         onMessage(event, ws) {
@@ -100,7 +106,7 @@ export function registerRoutes(
           }
 
           // 3. Delega o evento validado para a máquina de estados da sessão
-          session.handleMessage(parsed.data);
+          void session.handleMessage(parsed.data);
         },
 
         onClose() {

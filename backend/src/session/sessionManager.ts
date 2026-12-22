@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { BrainService } from "../brain/brainService.js";
+import { LLMRouter } from "../brain/llmRouter.js";
+import { MockLLMProvider } from "../brain/providers/mockProvider.js";
 import {
   PROTOCOL_VERSION,
   type AssistantActivity,
   type AssistantMood,
   type AssistantState,
   type ClientMessage,
+  type PersonaMode,
   type ServerMessage,
 } from "../protocol/messages.js";
 
@@ -21,7 +25,7 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   standbyTimeoutMs: 5 * 60_000,
 };
 
-/** Expressões naturais que colocam o assistente em modo soneca imediatamente. */
+/** Expressões naturais que colocam a Kiki em modo soneca imediatamente. */
 const SLEEP_COMMAND_PATTERNS = [
   /\bpode\s+descansar\b/i,
   /\bvai\s+dormir\b/i,
@@ -31,6 +35,12 @@ const SLEEP_COMMAND_PATTERNS = [
 /** Verifica se o texto do usuário contém uma intenção explícita de descanso. */
 export function isSleepCommand(text: string): boolean {
   return SLEEP_COMMAND_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+export interface AssistantSessionOptions {
+  config?: Partial<SessionConfig>;
+  /** Instância do Cérebro (LLM + Personalidade + Memória). Se omitido, usa Mock offline. */
+  brain?: BrainService;
 }
 
 /**
@@ -47,21 +57,45 @@ export class AssistantSession {
   public deviceId?: string;
 
   private readonly config: SessionConfig;
+  private readonly brain: BrainService;
   private readonly emit: (message: ServerMessage) => void;
   private followUpTimer: ReturnType<typeof setTimeout> | null = null;
   private standbyTimer: ReturnType<typeof setTimeout> | null = null;
+  private disposed = false;
 
   constructor(
     emit: (message: ServerMessage) => void,
-    config: Partial<SessionConfig> = {},
+    options: AssistantSessionOptions | Partial<SessionConfig> = {},
   ) {
     this.sessionId = randomUUID();
     this.emit = emit;
-    this.config = { ...DEFAULT_SESSION_CONFIG, ...config };
+
+    // Aceita tanto { config, brain } quanto Partial<SessionConfig> diretamente
+    const isOptionsObject = "config" in options || "brain" in options;
+    const sessionConfig = isOptionsObject
+      ? (options as AssistantSessionOptions).config
+      : (options as Partial<SessionConfig>);
+
+    this.config = { ...DEFAULT_SESSION_CONFIG, ...sessionConfig };
+    this.brain =
+      (isOptionsObject ? (options as AssistantSessionOptions).brain : undefined) ??
+      new BrainService({
+        router: new LLMRouter({ providers: [new MockLLMProvider()] }),
+      });
+  }
+
+  /** Modo de personalidade atualmente ativo na Kiki. */
+  public get mode(): PersonaMode {
+    return this.brain.currentMode;
+  }
+
+  /** Indica se o usuário travou manualmente o modo atual. */
+  public get modeLocked(): boolean {
+    return this.brain.modeLocked;
   }
 
   /** Ponto único de entrada para todas as mensagens validadas pelo Zod. */
-  public handleMessage(message: ClientMessage): void {
+  public async handleMessage(message: ClientMessage): Promise<void> {
     switch (message.type) {
       case "hello":
         this.deviceId = message.deviceId;
@@ -119,17 +153,15 @@ export class AssistantSession {
         return;
 
       case "user_text":
-        this.handleUserText(message.text);
+        await this.handleUserText(message.text);
         return;
     }
   }
 
   /**
-   * Processa uma entrada textual do usuário.
-   * Na Etapa 0 responde com um stub para validar o fluxo completo;
-   * na Etapa 1 será conectado ao motor de LLM + personalidade + memória.
+   * Processa uma fala/texto do usuário usando o BrainService (LLM + Personalidade + Memória).
    */
-  private handleUserText(text: string): void {
+  private async handleUserText(text: string): Promise<void> {
     if (this.state === "sleeping") {
       this.emit({
         type: "error",
@@ -146,26 +178,48 @@ export class AssistantSession {
       this.transition("speaking", "tired", undefined, false, "sleep_ack");
       this.emit({
         type: "assistant_text",
-        text: "Tudo bem, vou descansar. É só me tocar quando precisar!",
+        text: "Tudo bem, Didi, vou descansar. É só me tocar quando precisar!",
         mood: "tired",
+        mode: this.brain.currentMode,
+        modeLocked: this.brain.modeLocked,
       });
       this.enterSleeping("user_command");
       return;
     }
 
-    // Fluxo base da Etapa 0: thinking -> speaking -> janela de continuação (5s)
+    // 1. Sinaliza que a Kiki está pensando
     this.transition("thinking", "curious", undefined, false, "processing_text");
 
-    const reply = `[Etapa 0] Recebi: "${text}"`;
-    this.transition("speaking", "happy", undefined, false, "responding");
-    this.emit({
-      type: "assistant_text",
-      text: reply,
-      mood: "happy",
-    });
+    try {
+      // 2. Consulta o cérebro (Groq principal -> Gemini fallback)
+      const turn = await this.brain.respond(text);
+      if (this.disposed) return;
 
-    // Mantém escuta aberta por 'followUpWindowMs' para conversa natural sem repetir a palavra-chave
-    this.enterListening(true, "follow_up_window");
+      // 3. Emite a resposta com o humor e modo escolhidos
+      this.transition("speaking", turn.mood, undefined, false, "responding");
+      this.emit({
+        type: "assistant_text",
+        text: turn.text,
+        mood: turn.mood,
+        mode: turn.mode,
+        modeLocked: turn.modeLocked,
+      });
+
+      // 4. Abre a janela de continuação (~5s) sem precisar repetir a palavra-chave
+      this.enterListening(true, "follow_up_window");
+    } catch (err) {
+      if (this.disposed) return;
+      const message =
+        err instanceof Error ? err.message : "Falha inesperada ao consultar a IA.";
+
+      this.transition("error", "confused", undefined, false, "llm_error");
+      this.emit({
+        type: "error",
+        code: "LLM_ERROR",
+        message,
+      });
+      this.enterStandby("error_recovery");
+    }
   }
 
   // ==========================================================================
@@ -200,6 +254,8 @@ export class AssistantSession {
 
   private enterSleeping(reason: string): void {
     this.clearTimers();
+    // Ao dormir, solta a trava de personalidade mas mantém as 10 últimas mensagens
+    this.brain.onSleep();
     this.transition("sleeping", "tired", undefined, false, reason);
   }
 
@@ -216,6 +272,8 @@ export class AssistantSession {
       type: "state",
       state,
       mood,
+      mode: this.brain.currentMode,
+      modeLocked: this.brain.modeLocked,
       ...(activity ? { activity } : {}),
       ...(followUp !== undefined ? { followUp } : {}),
       ...(reason ? { reason } : {}),
@@ -235,6 +293,7 @@ export class AssistantSession {
 
   /** Deve ser chamado ao encerrar a conexão para evitar vazamento de timers. */
   public dispose(): void {
+    this.disposed = true;
     this.clearTimers();
   }
 }
