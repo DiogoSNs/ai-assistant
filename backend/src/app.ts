@@ -1,15 +1,23 @@
 import { Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
+import { z } from "zod";
 import type { BrainService } from "./brain/brainService.js";
 import {
   ClientMessageSchema,
   PROTOCOL_VERSION,
+  PersonaModeSchema,
   type ServerMessage,
 } from "./protocol/messages.js";
 import {
   AssistantSession,
   type SessionConfig,
 } from "./session/sessionManager.js";
+import {
+  DEFAULT_KIKI_VOICE,
+  KIKI_VOICES,
+  type STTProvider,
+  type TTSProvider,
+} from "./voice/types.js";
 
 export interface RegisterRoutesOptions {
   /** Adaptador de WebSocket específico do runtime (Node.js local ou Cloudflare Workers). */
@@ -18,7 +26,26 @@ export interface RegisterRoutesOptions {
   sessionConfig?: Partial<SessionConfig>;
   /** Fábrica que cria uma instância do Cérebro (Kiki) para cada conexão WebSocket. */
   createBrain?: () => BrainService;
+  /** Provedor de transcrição STT (voz -> texto). */
+  stt?: STTProvider;
+  /** Provedor de síntese TTS (texto -> voz). */
+  tts?: TTSProvider;
+  /** Voz inicial da Kiki. */
+  defaultVoice?: string;
+  /** HTML (ou função que lê o HTML) da página local de teste de voz (/voice). */
+  voiceTestHtml?: string | (() => string | undefined);
 }
+
+const TtsPreviewBodySchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .default("Oi Didi! Eu sou a Kiki. O que achou dessa voz?"),
+  voice: z.string().min(1).default(DEFAULT_KIKI_VOICE),
+  mode: PersonaModeSchema.default("playful"),
+});
 
 /**
  * Registra as rotas HTTP e WebSocket do Cérebro em uma instância Hono.
@@ -29,7 +56,15 @@ export interface RegisterRoutesOptions {
  */
 export function registerRoutes(
   app: Hono,
-  { upgradeWebSocket, sessionConfig, createBrain }: RegisterRoutesOptions,
+  {
+    upgradeWebSocket,
+    sessionConfig,
+    createBrain,
+    stt,
+    tts,
+    defaultVoice,
+    voiceTestHtml,
+  }: RegisterRoutesOptions,
 ): Hono {
   // Endpoint simples de monitoramento e verificação de saúde do serviço
   app.get("/health", (c) => {
@@ -37,8 +72,66 @@ export function registerRoutes(
       status: "ok",
       service: "ai-assistant-brain",
       protocolVersion: PROTOCOL_VERSION,
+      voice: {
+        stt: stt?.name ?? null,
+        tts: tts?.name ?? null,
+        defaultVoice: defaultVoice ?? DEFAULT_KIKI_VOICE,
+      },
     });
   });
+
+  // Lista as vozes femininas pt-BR disponíveis para o seletor de teste
+  app.get("/api/voices", (c) => {
+    return c.json({
+      defaultVoice: defaultVoice ?? DEFAULT_KIKI_VOICE,
+      voices: KIKI_VOICES,
+    });
+  });
+
+  // Permite testar cada voz feminina ao vivo no painel /voice sem precisar acordar a Kiki
+  app.post("/api/tts-preview", async (c) => {
+    if (!tts) {
+      return c.json({ error: "TTS não configurado." }, 503);
+    }
+
+    const raw = await c.req.json().catch(() => ({}));
+    const parsed = TtsPreviewBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Parâmetros inválidos para preview de voz." }, 400);
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const result = await tts.synthesize(
+        parsed.data.text,
+        { voice: parsed.data.voice, mode: parsed.data.mode },
+        controller.signal,
+      );
+      return new Response(new Uint8Array(result.audio), {
+        headers: {
+          "Content-Type": result.mimeType,
+          "Cache-Control": "no-store",
+          "X-TTS-Provider": result.provider,
+          "X-TTS-Latency-Ms": String(result.latencyMs),
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro ao gerar preview de voz.";
+      return c.json({ error: msg }, 502);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // Painel local mínimo de teste do pipeline de voz (Etapa 2)
+  if (voiceTestHtml) {
+    app.get("/voice", (c) => {
+      const html =
+        typeof voiceTestHtml === "function" ? voiceTestHtml() : voiceTestHtml;
+      return html ? c.html(html) : c.text("voice.html não encontrado.", 404);
+    });
+  }
 
   // Canal principal em tempo real entre o Corpo (simulador/ESP32) e o Cérebro
   app.get(
@@ -54,19 +147,23 @@ export function registerRoutes(
           session = new AssistantSession(send, {
             config: sessionConfig,
             brain: createBrain?.(),
+            stt,
+            tts,
+            defaultVoice,
           });
         },
 
         onMessage(event, ws) {
           if (!session) return;
 
-          // Frames binários ficam reservados para o pipeline de voz (Etapa 2)
+          // Frames binários puros (futuro streaming Opus do ESP32)
           if (typeof event.data !== "string") {
             ws.send(
               JSON.stringify({
                 type: "error",
-                code: "AUDIO_NOT_ENABLED",
-                message: "Streaming de áudio binário será ativado na Etapa 2.",
+                code: "BINARY_AUDIO_RESERVED",
+                message:
+                  "Envie áudio pelo evento JSON 'user_audio' na Etapa 2; frames binários Opus entram na Etapa 7.",
               } satisfies ServerMessage),
             );
             return;

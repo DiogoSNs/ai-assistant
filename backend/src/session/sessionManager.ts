@@ -11,6 +11,12 @@ import {
   type PersonaMode,
   type ServerMessage,
 } from "../protocol/messages.js";
+import {
+  DEFAULT_KIKI_VOICE,
+  KIKI_VOICES,
+  type STTProvider,
+  type TTSProvider,
+} from "../voice/types.js";
 
 /** Configurações de temporização da sessão de conversa. */
 export interface SessionConfig {
@@ -18,11 +24,14 @@ export interface SessionConfig {
   followUpWindowMs: number;
   /** Tempo máximo em 'standby' sem interação antes de voltar para 'sleeping'. */
   standbyTimeoutMs: number;
+  /** Timeout de segurança para chamadas STT/TTS (ms). */
+  voiceTimeoutMs: number;
 }
 
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   followUpWindowMs: 5_000,
   standbyTimeoutMs: 5 * 60_000,
+  voiceTimeoutMs: 15_000,
 };
 
 /** Expressões naturais que colocam a Kiki em modo soneca imediatamente. */
@@ -41,26 +50,39 @@ export interface AssistantSessionOptions {
   config?: Partial<SessionConfig>;
   /** Instância do Cérebro (LLM + Personalidade + Memória). Se omitido, usa Mock offline. */
   brain?: BrainService;
+  /** Provedor opcional de transcrição (STT). */
+  stt?: STTProvider;
+  /** Provedor opcional de síntese de voz (TTS). */
+  tts?: TTSProvider;
+  /** Voz inicial da sessão (padrão: pt-BR-FranciscaNeural). */
+  defaultVoice?: string;
 }
 
 /**
  * Gerencia o ciclo de vida (máquina de estados) de uma única conexão ativa.
  *
  * Isolar a lógica de sessão fora das rotas HTTP/WebSocket segue o padrão de
- * separação de responsabilidades: permite testar a máquina de estados
- * diretamente com Vitest e facilita rodar no Node.js ou Cloudflare Workers.
+ * separação de responsabilidades: permite testar toda a máquina de estados
+ * (texto, áudio, janela de 5s e barge-in) diretamente com Vitest.
  */
 export class AssistantSession {
   public readonly sessionId: string;
   public state: AssistantState = "sleeping";
   public mood: AssistantMood = "neutral";
   public deviceId?: string;
+  public voice: string;
+  public audioEnabled = false;
 
   private readonly config: SessionConfig;
   private readonly brain: BrainService;
+  private readonly stt?: STTProvider;
+  private readonly tts?: TTSProvider;
   private readonly emit: (message: ServerMessage) => void;
+
   private followUpTimer: ReturnType<typeof setTimeout> | null = null;
   private standbyTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeAbortController: AbortController | null = null;
+  private pendingSleepAfterPlayback = false;
   private disposed = false;
 
   constructor(
@@ -70,18 +92,27 @@ export class AssistantSession {
     this.sessionId = randomUUID();
     this.emit = emit;
 
-    // Aceita tanto { config, brain } quanto Partial<SessionConfig> diretamente
-    const isOptionsObject = "config" in options || "brain" in options;
-    const sessionConfig = isOptionsObject
-      ? (options as AssistantSessionOptions).config
-      : (options as Partial<SessionConfig>);
+    // Aceita tanto { config, brain, stt, tts } quanto Partial<SessionConfig> diretamente
+    const isOptionsObject =
+      "config" in options ||
+      "brain" in options ||
+      "stt" in options ||
+      "tts" in options ||
+      "defaultVoice" in options;
 
-    this.config = { ...DEFAULT_SESSION_CONFIG, ...sessionConfig };
+    const opts = isOptionsObject
+      ? (options as AssistantSessionOptions)
+      : { config: options as Partial<SessionConfig> };
+
+    this.config = { ...DEFAULT_SESSION_CONFIG, ...opts.config };
     this.brain =
-      (isOptionsObject ? (options as AssistantSessionOptions).brain : undefined) ??
+      opts.brain ??
       new BrainService({
         router: new LLMRouter({ providers: [new MockLLMProvider()] }),
       });
+    this.stt = opts.stt;
+    this.tts = opts.tts;
+    this.voice = opts.defaultVoice ?? DEFAULT_KIKI_VOICE;
   }
 
   /** Modo de personalidade atualmente ativo na Kiki. */
@@ -99,13 +130,19 @@ export class AssistantSession {
     switch (message.type) {
       case "hello":
         this.deviceId = message.deviceId;
+        this.audioEnabled = Boolean(message.capabilities?.audio);
         this.emit({
           type: "welcome",
           sessionId: this.sessionId,
           protocolVersion: PROTOCOL_VERSION,
           state: this.state,
           mood: this.mood,
-          config: this.config,
+          voice: this.voice,
+          availableVoices: KIKI_VOICES,
+          config: {
+            followUpWindowMs: this.config.followUpWindowMs,
+            standbyTimeoutMs: this.config.standbyTimeoutMs,
+          },
         });
         return;
 
@@ -139,15 +176,33 @@ export class AssistantSession {
         this.enterListening(false, "wake_word");
         return;
 
+      case "speech_start":
+        // Usuário começou a falar dentro da janela de 5s -> cancela o timer para não cortar frases longas!
+        if (this.state === "listening") {
+          this.clearTimers();
+          this.transition("listening", "curious", undefined, false, "speech_detected");
+        }
+        return;
+
       case "listen_stop":
         if (this.state === "listening") {
           this.enterStandby(message.reason ?? "manual");
         }
         return;
 
+      case "set_voice":
+        this.voice = message.voice;
+        return;
+
+      case "playback_end":
+        this.handlePlaybackEnd();
+        return;
+
       case "interrupt":
         // Permite cortar a fala do assistente (barge-in) e voltar direto a ouvir
         if (this.state === "speaking" || this.state === "thinking") {
+          this.cancelActiveWork();
+          this.pendingSleepAfterPlayback = false;
           this.enterListening(true, "interrupt");
         }
         return;
@@ -155,11 +210,88 @@ export class AssistantSession {
       case "user_text":
         await this.handleUserText(message.text);
         return;
+
+      case "user_audio":
+        await this.handleUserAudio(message.audioBase64, message.mimeType);
+        return;
+    }
+  }
+
+  // ==========================================================================
+  // Pipeline de Voz: Áudio -> STT -> Cérebro -> TTS -> Playback
+  // ==========================================================================
+
+  private async handleUserAudio(
+    audioBase64: string,
+    mimeType: string,
+  ): Promise<void> {
+    if (this.state === "sleeping") {
+      this.emit({
+        type: "error",
+        code: "INVALID_TRANSITION",
+        message: "Assistente está em sleeping; acorde-o antes de enviar áudio.",
+      });
+      return;
+    }
+
+    if (!this.stt) {
+      this.emit({
+        type: "error",
+        code: "STT_NOT_CONFIGURED",
+        message: "Nenhum provedor STT configurado (verifique GROQ_API_KEY).",
+      });
+      this.enterStandby("stt_unavailable");
+      return;
+    }
+
+    this.clearTimers();
+    this.cancelActiveWork();
+    this.transition("thinking", "curious", undefined, false, "transcribing");
+
+    const controller = new AbortController();
+    this.activeAbortController = controller;
+    const timeout = setTimeout(
+      () => controller.abort(),
+      this.config.voiceTimeoutMs,
+    );
+
+    try {
+      const audioBytes = Uint8Array.from(Buffer.from(audioBase64, "base64"));
+      const sttResult = await this.stt.transcribe(
+        audioBytes,
+        mimeType,
+        controller.signal,
+      );
+
+      if (this.disposed || controller.signal.aborted) return;
+
+      const text = sttResult.text.trim();
+      if (!text) {
+        // Silêncio ou ruído sem fala inteligível -> retorna suavemente para standby
+        this.enterStandby("empty_transcript");
+        return;
+      }
+
+      this.emit({ type: "transcript", text });
+      await this.handleUserText(text);
+    } catch (err) {
+      if (this.disposed || controller.signal.aborted) return;
+      const message =
+        err instanceof Error ? err.message : "Falha na transcrição de áudio.";
+      this.transition("error", "confused", undefined, false, "stt_error");
+      this.emit({ type: "error", code: "STT_ERROR", message });
+      this.enterStandby("error_recovery");
+    } finally {
+      clearTimeout(timeout);
+      if (this.activeAbortController === controller) {
+        this.activeAbortController = null;
+      }
     }
   }
 
   /**
-   * Processa uma fala/texto do usuário usando o BrainService (LLM + Personalidade + Memória).
+   * Processa uma fala/texto do usuário usando o BrainService (LLM + Personalidade + Memória)
+   * e, se o cliente suportar áudio, sintetiza a resposta em MP3 via TTSProvider.
    */
   private async handleUserText(text: string): Promise<void> {
     if (this.state === "sleeping") {
@@ -172,30 +304,48 @@ export class AssistantSession {
     }
 
     this.clearTimers();
+    this.pendingSleepAfterPlayback = false;
 
-    // Comando explícito de descanso encerra a conversa e vai direto para 'sleeping'
+    // Comando explícito de descanso encerra a conversa e vai para 'sleeping'
     if (isSleepCommand(text)) {
+      const goodbye = "Tudo bem, Didi, vou descansar. É só me tocar quando precisar!";
+      const currentMode = this.brain.currentMode;
+
       this.transition("speaking", "tired", undefined, false, "sleep_ack");
       this.emit({
         type: "assistant_text",
-        text: "Tudo bem, Didi, vou descansar. É só me tocar quando precisar!",
+        text: goodbye,
         mood: "tired",
-        mode: this.brain.currentMode,
+        mode: currentMode,
         modeLocked: this.brain.modeLocked,
       });
-      this.enterSleeping("user_command");
+
+      // Se houver áudio ativo, deixa a Kiki falar a despedida antes de dormir
+      const audioSent = await this.maybeSynthesizeAndEmitAudio(
+        goodbye,
+        currentMode,
+      );
+      if (this.disposed) return;
+
+      if (audioSent) {
+        this.pendingSleepAfterPlayback = true;
+      } else {
+        this.enterSleeping("user_command");
+      }
       return;
     }
 
-    // 1. Sinaliza que a Kiki está pensando
-    this.transition("thinking", "curious", undefined, false, "processing_text");
+    // 1. Sinaliza que a Kiki está pensando (evita duplicar se já veio de 'transcribing')
+    if (this.state !== "thinking") {
+      this.transition("thinking", "curious", undefined, false, "processing_text");
+    }
 
     try {
       // 2. Consulta o cérebro (Groq principal -> Gemini fallback)
       const turn = await this.brain.respond(text);
       if (this.disposed) return;
 
-      // 3. Emite a resposta com o humor e modo escolhidos
+      // 3. Emite o texto com o humor e modo escolhidos
       this.transition("speaking", turn.mood, undefined, false, "responding");
       this.emit({
         type: "assistant_text",
@@ -205,7 +355,19 @@ export class AssistantSession {
         modeLocked: turn.modeLocked,
       });
 
-      // 4. Abre a janela de continuação (~5s) sem precisar repetir a palavra-chave
+      // 4. Se o cliente suporta áudio, gera MP3 e aguarda 'playback_end' antes de abrir os 5s
+      if (this.audioEnabled) {
+        const audioSent = await this.maybeSynthesizeAndEmitAudio(
+          turn.text,
+          turn.mode,
+        );
+        if (this.disposed) return;
+        if (audioSent) {
+          return;
+        }
+      }
+
+      // Sem áudio (CLI de texto ou fallback de TTS): abre a janela de 5s imediatamente
       this.enterListening(true, "follow_up_window");
     } catch (err) {
       if (this.disposed) return;
@@ -222,12 +384,85 @@ export class AssistantSession {
     }
   }
 
+  /**
+   * Sintetiza a resposta em áudio quando o cliente suporta áudio e há TTSProvider.
+   * Retorna `true` se o áudio foi enviado ao cliente (que depois enviará `playback_end`).
+   */
+  private async maybeSynthesizeAndEmitAudio(
+    text: string,
+    mode: PersonaMode,
+  ): Promise<boolean> {
+    if (!this.audioEnabled || !this.tts) {
+      return false;
+    }
+
+    const controller = new AbortController();
+    this.activeAbortController = controller;
+    const timeout = setTimeout(
+      () => controller.abort(),
+      this.config.voiceTimeoutMs,
+    );
+
+    try {
+      const ttsResult = await this.tts.synthesize(
+        text,
+        { voice: this.voice, mode },
+        controller.signal,
+      );
+
+      if (this.disposed || controller.signal.aborted) {
+        return false;
+      }
+
+      this.emit({
+        type: "assistant_audio",
+        audioBase64: Buffer.from(ttsResult.audio).toString("base64"),
+        mimeType: ttsResult.mimeType,
+        voice: ttsResult.voice,
+      });
+      return true;
+    } catch (err) {
+      if (this.disposed || controller.signal.aborted) {
+        return false;
+      }
+      const message =
+        err instanceof Error ? err.message : "Falha ao sintetizar voz (TTS).";
+      // Avisa o cliente para acionar fallback local (ex.: voz do navegador)
+      this.emit({
+        type: "error",
+        code: "TTS_ERROR",
+        message,
+      });
+      return false;
+    } finally {
+      clearTimeout(timeout);
+      if (this.activeAbortController === controller) {
+        this.activeAbortController = null;
+      }
+    }
+  }
+
+  /** Chamado pelo cliente quando o áudio da Kiki termina de tocar no alto-falante. */
+  private handlePlaybackEnd(): void {
+    if (this.state !== "speaking") return;
+
+    if (this.pendingSleepAfterPlayback) {
+      this.pendingSleepAfterPlayback = false;
+      this.enterSleeping("user_command");
+      return;
+    }
+
+    // Só agora começa a contar a janela real de 5 segundos de continuação
+    this.enterListening(true, "follow_up_window");
+  }
+
   // ==========================================================================
   // Transições de Estado e Controle de Temporizadores
   // ==========================================================================
 
   private enterStandby(reason: string): void {
     this.clearTimers();
+    this.pendingSleepAfterPlayback = false;
     this.transition("standby", "neutral", undefined, false, reason);
 
     // Se ninguém interagir durante o tempo de standby, volta para modo soneca
@@ -254,6 +489,8 @@ export class AssistantSession {
 
   private enterSleeping(reason: string): void {
     this.clearTimers();
+    this.cancelActiveWork();
+    this.pendingSleepAfterPlayback = false;
     // Ao dormir, solta a trava de personalidade mas mantém as 10 últimas mensagens
     this.brain.onSleep();
     this.transition("sleeping", "tired", undefined, false, reason);
@@ -280,6 +517,13 @@ export class AssistantSession {
     });
   }
 
+  private cancelActiveWork(): void {
+    if (this.activeAbortController) {
+      this.activeAbortController.abort();
+      this.activeAbortController = null;
+    }
+  }
+
   private clearTimers(): void {
     if (this.followUpTimer) {
       clearTimeout(this.followUpTimer);
@@ -291,9 +535,10 @@ export class AssistantSession {
     }
   }
 
-  /** Deve ser chamado ao encerrar a conexão para evitar vazamento de timers. */
+  /** Deve ser chamado ao encerrar a conexão para evitar vazamento de timers/requests. */
   public dispose(): void {
     this.disposed = true;
+    this.cancelActiveWork();
     this.clearTimers();
   }
 }

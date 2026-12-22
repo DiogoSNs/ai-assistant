@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
@@ -5,6 +7,7 @@ import { registerRoutes } from "./app.js";
 import { BrainService } from "./brain/brainService.js";
 import {
   createRouterFromEnv,
+  createVoiceProvidersFromEnv,
   loadLocalEnv,
   loadUserProfile,
 } from "./config/env.js";
@@ -21,6 +24,16 @@ loadLocalEnv();
 const PORT = Number(process.env.PORT ?? 3001);
 const profile = loadUserProfile();
 const { router, activeProviders } = createRouterFromEnv();
+const { stt, tts, defaultVoice } = createVoiceProvidersFromEnv();
+
+const voiceHtmlPath = resolve(process.cwd(), "public", "voice.html");
+const getVoiceTestHtml = () => {
+  try {
+    return readFileSync(voiceHtmlPath, "utf-8");
+  } catch {
+    return undefined;
+  }
+};
 
 const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -28,6 +41,10 @@ const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 registerRoutes(app, {
   upgradeWebSocket,
   createBrain: () => new BrainService({ router, profile }),
+  stt,
+  tts,
+  defaultVoice,
+  voiceTestHtml: getVoiceTestHtml,
 });
 
 const server = serve(
@@ -37,9 +54,15 @@ const server = serve(
   },
   (info) => {
     console.log(`[brain] Kiki rodando em http://localhost:${info.port}`);
+    console.log(`[brain] Painel de voz (Etapa 2): http://localhost:${info.port}/voice`);
     console.log(`[brain] WebSocket disponível em ws://localhost:${info.port}/ws`);
     console.log(`[brain] Provedores de IA: ${activeProviders.join(" -> ")}`);
-    console.log(`[brain] Perfil carregado: ${profile.fullName} ("${profile.nickname}")`);
+    console.log(
+      `[brain] Voz: STT=${stt?.name ?? "desligado"} | TTS=${tts?.name ?? "fallback navegador"} (${defaultVoice})`,
+    );
+    console.log(
+      `[brain] Perfil carregado: ${profile.fullName} ("${profile.nickname}")`,
+    );
   },
 );
 
