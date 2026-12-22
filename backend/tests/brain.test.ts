@@ -154,7 +154,10 @@ describe("LLMRouter (timeout curto e fallback automático)", () => {
 
     const result = await router.generate([{ role: "user", content: "oi" }]);
     expect(result.provider).toBe("mock");
-    expect(result.reply.text).toBe("Respondi pelo fallback rapidinho!");
+    expect(result.output.kind).toBe("reply");
+    if (result.output.kind === "reply") {
+      expect(result.output.reply.text).toBe("Respondi pelo fallback rapidinho!");
+    }
   });
 
   it("faz parse seguro mesmo com bloco markdown ou texto puro", () => {
