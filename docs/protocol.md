@@ -36,13 +36,17 @@ Todas as mensagens JSON devem conter `type`.
 
 | `type` | Campos | Efeito |
 | :--- | :--- | :--- |
-| `hello` | `deviceId: string`, `clientType: "simulator" \| "esp32" \| "cli"`, `protocolVersion: 1` | Registra a sessão e devolve `welcome` com o estado atual e tempos configurados. |
+| `hello` | `deviceId: string`, `clientType: "simulator" \| "esp32" \| "cli"`, `protocolVersion: 1`, `capabilities?: { audio?: boolean }` | Registra a sessão e devolve `welcome` com o estado atual, tempos configurados e vozes disponíveis. |
 | `ping` | `ts?: number` | Mantém conexão ativa; servidor responde `pong`. |
 | `wake` | — | Acorda o assistente de `sleeping` para `standby`. |
 | `sleep` | `reason?: "user_command" \| "idle_timeout" \| "manual"` | Coloca o assistente em `sleeping`. |
 | `wake_word` | `keyword?: string` | Sinaliza detecção da palavra-chave em `standby` → transita para `listening`. |
+| `speech_start` | — | Sinaliza que o usuário começou a falar durante `listening` (cancela o timer de 5s para não cortar frases longas). |
 | `listen_stop` | `reason?: "speech_end" \| "follow_up_timeout" \| "manual"` | Encerra escuta (`follow_up_timeout` volta para `standby`). |
-| `user_text` | `text: string` | Envia entrada textual (usado nos testes, Etapa 1 e fallback de texto). |
+| `user_text` | `text: string` | Envia entrada textual (usado nos testes, CLI, fallback ou frase completa capturada com wake word). |
+| `user_audio` | `audioBase64: string`, `mimeType: string` | Envia áudio gravado da fala do usuário para transcrição STT no backend. |
+| `playback_end` | — | Notifica que o áudio da resposta terminou de tocar, iniciando a janela real de 5s em `listening`. |
+| `set_voice` | `voice: string` | Altera a voz TTS ativa da sessão em tempo real. |
 | `interrupt` | — | Interrompe `speaking` (*barge-in*) e volta para `listening`. |
 
 ---
@@ -51,11 +55,13 @@ Todas as mensagens JSON devem conter `type`.
 
 | `type` | Campos | Significado |
 | :--- | :--- | :--- |
-| `welcome` | `sessionId`, `protocolVersion`, `state`, `mood`, `config: { followUpWindowMs, standbyTimeoutMs }` | Confirma handshake e informa tempos da sessão. |
+| `welcome` | `sessionId`, `protocolVersion`, `state`, `mood`, `voice`, `availableVoices`, `config: { followUpWindowMs, standbyTimeoutMs }` | Confirma handshake e informa tempos e vozes da sessão. |
 | `pong` | `ts?: number`, `serverTs: number` | Resposta ao `ping`. |
-| `state` | `state`, `mood`, `activity?`, `followUp?: boolean`, `reason?` | Notifica mudança de estado, humor ou atividade da carinha. |
-| `assistant_text` | `text: string`, `mood`, `activity?` | Resposta textual do assistente (com emoção associada). |
-| `error` | `code: string`, `message: string` | Erro estruturado (ex.: `INVALID_MESSAGE`, `INVALID_TRANSITION`). |
+| `state` | `state`, `mood`, `mode?`, `modeLocked?`, `activity?`, `followUp?: boolean`, `reason?` | Notifica mudança de estado, humor, modo ou atividade da carinha. |
+| `transcript` | `text: string` | Retorna a transcrição STT do áudio enviado pelo usuário. |
+| `assistant_text` | `text: string`, `mood`, `mode?`, `modeLocked?`, `activity?` | Resposta textual do assistente (com emoção e modo associados). |
+| `assistant_audio` | `audioBase64: string`, `mimeType: string`, `voice: string` | Áudio sintetizado (TTS) da resposta para reprodução no dispositivo. |
+| `error` | `code: string`, `message: string` | Erro estruturado (ex.: `INVALID_MESSAGE`, `INVALID_TRANSITION`, `STT_ERROR`, `TTS_ERROR`). |
 
 ---
 
