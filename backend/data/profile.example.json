@@ -1,0 +1,19 @@
+{
+  "fullName": "Seu Nome Completo",
+  "nickname": "Seu Apelido",
+  "language": "pt-BR",
+  "location": {
+    "city": "Sua Cidade",
+    "state": "Seu Estado",
+    "country": "Brazil"
+  },
+  "occupation": "Sua ocupação",
+  "interests": [
+    "tecnologia",
+    "projetos maker"
+  ],
+  "preferences": [
+    "respostas naturais e concisas"
+  ],
+  "notes": []
+}
