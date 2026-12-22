@@ -33,8 +33,12 @@ export type AssistantState = z.infer<typeof AssistantStateSchema>;
  */
 export const AssistantActivitySchema = z.enum([
   "searching_web",
+  "checking_weather",
+  "setting_timer",
   "reading_email",
   "checking_calendar",
+  "checking_tasks",
+  "controlling_music",
   "smart_home",
 ]);
 export type AssistantActivity = z.infer<typeof AssistantActivitySchema>;
@@ -149,6 +153,14 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("set_voice"),
     voice: z.string().min(1),
+  }),
+
+  /** Informa a localização atual do dispositivo (usada em clima e contexto local). */
+  z.object({
+    type: z.literal("set_location"),
+    latitude: z.number().min(-90).max(90),
+    longitude: z.number().min(-180).max(180),
+    city: z.string().trim().min(1).optional(),
   }),
 
   /** Interrupção da fala do assistente pelo usuário (barge-in). */
