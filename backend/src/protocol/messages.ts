@@ -10,7 +10,7 @@ import { z } from "zod";
 export const PROTOCOL_VERSION = 1 as const;
 
 // ============================================================================
-// Domínios do Assistente (Estado, Atividade e Humor)
+// Domínios do Assistente (Estado, Atividade, Humor e Personalidade)
 // ============================================================================
 
 /**
@@ -68,6 +68,13 @@ export const PersonaModeSchema = z.enum([
 ]);
 export type PersonaMode = z.infer<typeof PersonaModeSchema>;
 
+/** Opção de voz disponível para síntese TTS. */
+export const VoiceOptionSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string(),
+});
+
 // ============================================================================
 // Mensagens: Cliente (Corpo) -> Servidor (Cérebro)
 // ============================================================================
@@ -79,6 +86,11 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     deviceId: z.string().min(1),
     clientType: ClientTypeSchema,
     protocolVersion: z.literal(PROTOCOL_VERSION),
+    capabilities: z
+      .object({
+        audio: z.boolean().optional(),
+      })
+      .optional(),
   }),
 
   /** Keep-alive para checar latência e manter o túnel WebSocket ativo. */
@@ -104,16 +116,39 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     keyword: z.string().min(1).optional(),
   }),
 
+  /** Avisa o servidor que o usuário começou a falar (cancela o timer de 5s). */
+  z.object({
+    type: z.literal("speech_start"),
+  }),
+
   /** Sinaliza o fim da captura de voz ou expiração da janela de escuta. */
   z.object({
     type: z.literal("listen_stop"),
     reason: z.enum(["speech_end", "follow_up_timeout", "manual"]).optional(),
   }),
 
-  /** Entrada textual do usuário (usada em testes, Etapa 1 e fallback sem microfone). */
+  /** Entrada textual do usuário (usada em testes, CLI, fallback ou frase com wake word). */
   z.object({
     type: z.literal("user_text"),
     text: z.string().trim().min(1),
+  }),
+
+  /** Áudio gravado da fala do usuário (Base64) para transcrição STT no backend. */
+  z.object({
+    type: z.literal("user_audio"),
+    audioBase64: z.string().min(1),
+    mimeType: z.string().default("audio/webm"),
+  }),
+
+  /** Avisa que o alto-falante terminou de tocar a resposta (inicia a janela de 5s). */
+  z.object({
+    type: z.literal("playback_end"),
+  }),
+
+  /** Altera a voz TTS ativa da sessão em tempo real. */
+  z.object({
+    type: z.literal("set_voice"),
+    voice: z.string().min(1),
   }),
 
   /** Interrupção da fala do assistente pelo usuário (barge-in). */
@@ -128,13 +163,15 @@ export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 // ============================================================================
 
 export const ServerMessageSchema = z.discriminatedUnion("type", [
-  /** Resposta ao 'hello' com o ID da sessão, estado inicial e tempos configurados. */
+  /** Resposta ao 'hello' com o ID da sessão, estado inicial, tempos e vozes. */
   z.object({
     type: z.literal("welcome"),
     sessionId: z.string(),
     protocolVersion: z.literal(PROTOCOL_VERSION),
     state: AssistantStateSchema,
     mood: AssistantMoodSchema,
+    voice: z.string(),
+    availableVoices: z.array(VoiceOptionSchema),
     config: z.object({
       followUpWindowMs: z.number().int().positive(),
       standbyTimeoutMs: z.number().int().positive(),
@@ -160,6 +197,12 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     reason: z.string().optional(),
   }),
 
+  /** Texto transcrito pelo STT a partir do áudio enviado pelo usuário. */
+  z.object({
+    type: z.literal("transcript"),
+    text: z.string(),
+  }),
+
   /** Texto gerado pelo assistente acompanhado do humor e modo para sincronizar a carinha. */
   z.object({
     type: z.literal("assistant_text"),
@@ -168,6 +211,14 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     mode: PersonaModeSchema.optional(),
     modeLocked: z.boolean().optional(),
     activity: AssistantActivitySchema.optional(),
+  }),
+
+  /** Áudio sintetizado (TTS) da resposta da Kiki para reprodução no dispositivo. */
+  z.object({
+    type: z.literal("assistant_audio"),
+    audioBase64: z.string(),
+    mimeType: z.string(),
+    voice: z.string(),
   }),
 
   /** Erro estruturado para evitar quedas silenciosas ou mensagens inválidas. */
