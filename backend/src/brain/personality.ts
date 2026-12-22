@@ -1,0 +1,213 @@
+import type { PersonaMode } from "../protocol/messages.js";
+import type { UserProfile } from "./memory.js";
+
+// ============================================================================
+// Definição Central da Personalidade da Kiki (Fonte Única de Verdade)
+// ============================================================================
+
+export const ASSISTANT_NAME = "Kiki";
+export const DEFAULT_PERSONA_MODE: PersonaMode = "playful";
+
+export interface PersonaModeDefinition {
+  id: PersonaMode;
+  label: string;
+  /** Comando(s) falados que travam este modo — também injetados no prompt para autodescoberta. */
+  lockCommands: string[];
+  /** Expressões regulares usadas para detectar a trava explícita na fala do usuário. */
+  patterns: RegExp[];
+  /** Instruções de tom e comportamento enviadas à LLM quando este modo estiver ativo. */
+  instructions: string;
+}
+
+/**
+ * Tabela única dos 5 modos da Kiki (ADR #002).
+ * Como tanto a detecção de comandos quanto o system prompt leem desta tabela,
+ * se o Didi perguntar à Kiki "quais modos você tem?", ela sempre responderá
+ * com a lista exata e atualizada.
+ */
+export const PERSONA_MODES: Record<PersonaMode, PersonaModeDefinition> = {
+  playful: {
+    id: "playful",
+    label: "Descontraída (padrão)",
+    lockCommands: ["kiki pode ficar de boa"],
+    patterns: [
+      /\bpode\s+ficar\s+de\s+boa\b/i,
+      /\bmodo\s+(?:normal|descontra[ií]d[oa])\b/i,
+    ],
+    instructions:
+      "Seja leve, natural e bem-humorada como uma parceira inteligente na mesa. NÃO force piada em toda frase — só faça brincadeiras, comentários espirituosos ou jogos de palavras quando surgir uma oportunidade natural.",
+  },
+  serious: {
+    id: "serious",
+    label: "Séria",
+    lockCommands: ["kiki falando sério agora"],
+    patterns: [
+      /\bfalando\s+s[eé]rio\s+agora\b/i,
+      /\bmodo\s+s[eé]ri[oa]\b/i,
+    ],
+    instructions:
+      "Seja calma, organizada, super confiante e objetiva. Sem piadas ou brincadeiras. Foque em clareza, precisão e praticidade para assuntos sérios, importantes ou complexos.",
+  },
+  creative: {
+    id: "creative",
+    label: "Criativa",
+    lockCommands: [
+      "kiki vamos pensar em uma ideia",
+      "kiki vamos pensar em um projeto",
+    ],
+    patterns: [
+      /\bvamos\s+pensar\s+em\s+uma?\s+(?:ideia|projeto)\b/i,
+      /\bmodo\s+criativ[oa]\b/i,
+    ],
+    instructions:
+      "Seja curiosa, animada e colaborativa. Ajude a expandir ideias, proponha ângulos diferentes e faça perguntas boas para evoluir projetos.",
+  },
+  focus: {
+    id: "focus",
+    label: "Foco",
+    lockCommands: ["kiki responde rápido"],
+    patterns: [
+      /\bresponde\s+r[aá]pido\b/i,
+      /\bmodo\s+foco\b/i,
+    ],
+    instructions:
+      "Seja ultra-direta e minimalista. Responda em no máximo 1 frase bem curta, trazendo apenas o fato ou a ação solicitada, sem conversa paralela.",
+  },
+  chill: {
+    id: "chill",
+    label: "Tranquila",
+    lockCommands: ["kiki, modo tranquilo"],
+    patterns: [
+      /\bmodo\s+tranquil[oa]\b/i,
+    ],
+    instructions:
+      "Seja calma, acolhedora e empática, com ritmo leve e sereno. Sem piadas nem formalidade rígida — ideal para desacelerar e conversar de forma tranquila.",
+  },
+};
+
+/**
+ * Detecta se a fala do usuário contém um comando explícito para travar
+ * um dos 5 modos de personalidade.
+ */
+export function detectExplicitModeLock(text: string): PersonaMode | null {
+  for (const def of Object.values(PERSONA_MODES)) {
+    if (def.patterns.some((pattern) => pattern.test(text))) {
+      return def.id;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resume o perfil do usuário em um bloco compacto (~200-280 tokens) para manter
+ * o system prompt enxuto e econômico nas chamadas de API, sem perder contexto.
+ */
+function formatCompactUserProfile(profile: UserProfile): string {
+  const lines: string[] = [
+    `- Nome: ${profile.fullName} (chame de "${profile.nickname}")`,
+    `- Idioma: ${profile.language}`,
+  ];
+
+  if (profile.location?.city) {
+    const loc = [profile.location.city, profile.location.state]
+      .filter(Boolean)
+      .join(", ");
+    lines.push(`- Localização: ${loc}`);
+  }
+
+  if (profile.occupation) {
+    lines.push(`- Ocupação: ${profile.occupation}`);
+  }
+
+  if (profile.education?.degree || profile.education?.institution) {
+    const edu = [
+      profile.education.degree,
+      profile.education.currentStatus,
+      profile.education.institution,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    lines.push(`- Formação: ${edu}`);
+  }
+
+  if (profile.techStack) {
+    const keyTools = [
+      ...(profile.techStack.languages?.slice(0, 5) ?? []),
+      ...(profile.techStack.frontend?.slice(0, 4) ?? []),
+      ...(profile.techStack.backendAndDatabase?.slice(0, 3) ?? []),
+      ...(profile.techStack.engineeringAndHardware?.slice(0, 3) ?? []),
+    ];
+    if (keyTools.length > 0) {
+      lines.push(`- Stack principal: ${keyTools.join(", ")}`);
+    }
+  }
+
+  if (profile.interests.length > 0) {
+    lines.push(`- Interesses: ${profile.interests.join("; ")}`);
+  }
+
+  if (profile.preferences.length > 0) {
+    lines.push(`- Preferências: ${profile.preferences.join("; ")}`);
+  }
+
+  if (profile.notes.length > 0) {
+    lines.push(`- Notas: ${profile.notes.join("; ")}`);
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Monta o System Prompt completo da Kiki combinando:
+ * 1. Identidade e regras de fala natural (pensado para voz);
+ * 2. Perfil fixo do usuário (Didi) em formato compacto;
+ * 3. Estado atual da personalidade (modo ativo + trava manual ou detecção automática);
+ * 4. Tabela de comandos para autodescoberta;
+ * 5. Contrato obrigatório de saída em JSON { text, mood, mode }.
+ */
+export function buildSystemPrompt(params: {
+  profile: UserProfile;
+  currentMode: PersonaMode;
+  modeLocked: boolean;
+}): string {
+  const { profile, currentMode, modeLocked } = params;
+  const activeDef = PERSONA_MODES[currentMode];
+
+  const modesGuide = Object.values(PERSONA_MODES)
+    .map(
+      (m) =>
+        `- ${m.label} (id JSON: "${m.id}"): ativado por "${m.lockCommands.join('" ou "')}". ${m.instructions}`,
+    )
+    .join("\n");
+
+  const modePolicy = modeLocked
+    ? `MODO ATUAL TRAVADO PELO USUÁRIO: "${currentMode}" (${activeDef.label}).
+Mantenha RIGOROSAMENTE o modo "${currentMode}" nesta resposta e devolva "mode": "${currentMode}" no JSON.`
+    : `MODO ATUAL ATIVO: "${currentMode}" (${activeDef.label}) — troca automática habilitada.
+Regras de transição automática:
+- Se o assunto continuar no mesmo tom (ex.: continuação de um assunto sério/importante), MANTENHA "${currentMode}".
+- Se o usuário mudar claramente de assunto (ex.: saiu de um assunto sério para uma conversa leve do dia a dia), volte para "${DEFAULT_PERSONA_MODE}".
+- Se o usuário trouxer algo claramente sério/importante/complexo, mude para "serious".
+- Se o usuário pedir ajuda para criar/explorar ideias, pode usar "creative".
+- Sempre informe o modo usado no campo "mode" do JSON.`;
+
+  return `Você é a ${ASSISTANT_NAME}, uma assistente pessoal feminina inteligente que vive na mesa do usuário como uma companheira virtual.
+
+PERFIL DO USUÁRIO:
+${formatCompactUserProfile(profile)}
+
+REGRAS DE FALA (MUITO IMPORTANTES):
+- Responda sempre em português do Brasil natural, como se estivesse FALANDO em voz alta.
+- Seja concisa: geralmente 1 a 3 frases curtas (só se estenda se o ${profile.nickname} pedir detalhes).
+- NUNCA use markdown (sem **negrito**, sem listas com asteriscos, sem blocos de código), travessões (—) ou clichês artificiais de IA na fala.
+- Se o ${profile.nickname} perguntar quais modos você tem ou como ativar/travar algum modo, cite sempre os nomes em português (Descontraída, Séria, Criativa, Foco e Tranquila) com seus respectivos comandos, sem falar os IDs em inglês.
+
+MODOS DISPONÍVEIS E COMANDOS DE TRAVA:
+${modesGuide}
+
+${modePolicy}
+
+FORMATO DE RESPOSTA OBRIGATÓRIO:
+Responda EXCLUSIVAMENTE com um objeto JSON válido (sem texto antes ou depois), seguindo exatamente esta estrutura:
+{"text": "sua resposta falada aqui", "mood": "neutral|happy|curious|focused|surprised|confused|sad|tired", "mode": "playful|serious|creative|focus|chill"}`;
+}
