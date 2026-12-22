@@ -23,7 +23,7 @@ Este documento define o protocolo WebSocket entre qualquer **Corpo** (simulador 
 | `error` | Falha temporária; retorna automaticamente para `standby`. |
 
 ### Atividades (`activity` — opcional em `thinking`)
-`searching_web` | `reading_email` | `checking_calendar` | `smart_home`
+`searching_web` | `checking_weather` | `setting_timer` | `reading_email` | `checking_calendar` | `checking_tasks` | `controlling_music` | `smart_home`
 
 ### Humores (`mood`)
 `neutral` | `happy` | `curious` | `focused` | `surprised` | `confused` | `sad` | `tired`
@@ -47,6 +47,7 @@ Todas as mensagens JSON devem conter `type`.
 | `user_audio` | `audioBase64: string`, `mimeType: string` | Envia áudio gravado da fala do usuário para transcrição STT no backend. |
 | `playback_end` | — | Notifica que o áudio da resposta terminou de tocar, iniciando a janela real de 5s em `listening`. |
 | `set_voice` | `voice: string` | Altera a voz TTS ativa da sessão em tempo real. |
+| `set_location` | `latitude: number`, `longitude: number`, `city?: string` | Atualiza a localização atual da sessão para previsão do tempo e contexto local. |
 | `interrupt` | — | Interrompe `speaking` (*barge-in*) e volta para `listening`. |
 
 ---
