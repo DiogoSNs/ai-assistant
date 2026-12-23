@@ -202,6 +202,34 @@ describe("Casa Inteligente — VirtualHomeProvider e HomeAssistantProvider (Etap
     expect(serviceCalls[1]?.body).toEqual({ entity_id: "light.quarto_2" });
   });
 
+  it("cena 'relaxar' existe no simulador e um aparelho offline não derruba a cena no Home Assistant", async () => {
+    const virtual = await new VirtualHomeProvider().activateScene("relaxar");
+    expect(virtual.scene).toBe("relaxar");
+    expect(virtual.affected.length).toBeGreaterThan(0);
+
+    const makeHome = (offline: string[]) =>
+      new HomeAssistantProvider({
+        baseUrl: "http://ha",
+        token: "t",
+        fetchImpl: (async (input, init) => {
+          if (String(input).endsWith("/api/states")) {
+            return jsonRes([
+              { entity_id: "light.a", state: "on", attributes: { friendly_name: "Abajur" } },
+              { entity_id: "light.b", state: "on", attributes: { friendly_name: "Teto" } },
+            ]);
+          }
+          const { entity_id } = JSON.parse(String(init?.body)) as { entity_id: string };
+          return offline.includes(entity_id) ? jsonRes({}, 500) : jsonRes([]);
+        }) as typeof fetch,
+      });
+
+    const partial = await makeHome(["light.a"]).activateScene("relaxar");
+    expect(partial.affected.map((d) => d.id)).toEqual(["light.b"]);
+    await expect(
+      makeHome(["light.a", "light.b"]).activateScene("relaxar"),
+    ).rejects.toThrow();
+  });
+
   it("nunca confunde 'luz da sala' com 'TV da Sala' e suporta brilho relativo + restore", async () => {
     const home = new VirtualHomeProvider();
     const devices = await home.listDevices();

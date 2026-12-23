@@ -43,7 +43,7 @@ function isMassTurnOff(deviceQuery: string, action: string): boolean {
  * Cria o pacote de ferramentas de Casa Inteligente + Confirmação de Segurança:
  * 1. `smart_home_status`: consulta dispositivos e estados atuais (Home Assistant ou Simulador);
  * 2. `smart_home_control`: liga/desliga, muda brilho, cor RGB e temperatura (pede confirmação para desligar TUDO);
- * 3. `smart_home_scene`: ativa cenas compostas (foco, dormir, cinema, cheguei);
+ * 3. `smart_home_scene`: ativa cenas compostas (foco, dormir, relaxar, cinema, cheguei, festa);
  * 4. `confirm_sensitive_action`: aprova ou cancela uma ação crítica pendente (ex.: desligar PC ou desligar tudo).
  */
 export function createSmartHomeTools(provider: SmartHomeProvider) {
@@ -180,7 +180,7 @@ export function createSmartHomeTools(provider: SmartHomeProvider) {
         scene: {
           type: "string",
           description:
-            "Nome da cena (ex.: 'foco', 'dormir', 'cinema', 'cheguei', 'festa').",
+            "Nome da cena (ex.: 'foco', 'dormir', 'relaxar', 'cinema', 'cheguei', 'festa').",
         },
       },
       required: ["scene"],

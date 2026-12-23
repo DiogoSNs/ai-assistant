@@ -128,6 +128,7 @@ export function resolveColorRgb(color?: string): ResolvedLightColor | undefined 
 export const BUILTIN_SCENES = [
   "foco",
   "dormir",
+  "relaxar",
   "cinema",
   "cheguei",
   "festa",
@@ -521,6 +522,20 @@ export class VirtualHomeProvider implements SmartHomeProvider {
       }
       this.persist();
       return { scene: "dormir", affected };
+    }
+
+    if (norm.includes("relax")) {
+      for (const d of this.devices) {
+        if (d.kind === "light") {
+          d.isOn = true;
+          d.brightnessPct = 35;
+          d.colorName = "branco quente";
+          d.rgbColor = [255, 214, 153];
+          touch(d);
+        }
+      }
+      this.persist();
+      return { scene: "relaxar", affected };
     }
 
     if (norm.includes("cinema") || norm.includes("filme") || norm.includes("jogo")) {
@@ -974,75 +989,61 @@ export class HomeAssistantProvider implements SmartHomeProvider {
     const devices = await this.listDevices(signal);
     const lights = devices.filter((d) => d.kind === "light");
     const tvs = devices.filter((d) => d.kind === "media_player");
-    const affected: SmartDevice[] = [];
+
+    /** Um aparelho fora do ar não impede os outros; só falha se nenhum responder. */
+    const applyScene = async (
+      scene: BuiltinScene,
+      steps: Array<[SmartDevice[], Omit<DeviceControlInput, "deviceQuery">]>,
+    ) => {
+      const results = await Promise.allSettled(
+        steps.flatMap(([targets, change]) =>
+          targets.map((d) =>
+            this.controlDevice({ ...change, deviceQuery: d.id }, signal),
+          ),
+        ),
+      );
+      const affected = results.flatMap((r) =>
+        r.status === "fulfilled" ? r.value.affected : [],
+      );
+      const failure = results.find((r) => r.status === "rejected");
+      if (failure && affected.length === 0) throw failure.reason;
+      return { scene, affected };
+    };
 
     if (norm.includes("foco") || norm.includes("estud") || norm.includes("trabalh")) {
-      for (const l of lights) {
-        const res = await this.controlDevice(
-          { deviceQuery: l.id, action: "turn_on", brightnessPct: 90, color: "branco frio" },
-          signal,
-        );
-        affected.push(...res.affected);
-      }
-      for (const tv of tvs) {
-        const res = await this.controlDevice(
-          { deviceQuery: tv.id, action: "turn_off" },
-          signal,
-        );
-        affected.push(...res.affected);
-      }
-      return { scene: "foco", affected };
+      return applyScene("foco", [
+        [lights, { action: "turn_on", brightnessPct: 90, color: "branco frio" }],
+        [tvs, { action: "turn_off" }],
+      ]);
     }
 
     if (norm.includes("dorm") || norm.includes("noite") || norm.includes("soneca")) {
-      for (const d of [...lights, ...tvs]) {
-        const res = await this.controlDevice(
-          { deviceQuery: d.id, action: "turn_off" },
-          signal,
-        );
-        affected.push(...res.affected);
-      }
-      return { scene: "dormir", affected };
+      return applyScene("dormir", [[[...lights, ...tvs], { action: "turn_off" }]]);
+    }
+
+    if (norm.includes("relax")) {
+      return applyScene("relaxar", [
+        [lights, { action: "turn_on", brightnessPct: 35, color: "branco quente" }],
+      ]);
     }
 
     if (norm.includes("cinema") || norm.includes("filme") || norm.includes("jogo")) {
-      for (const l of lights) {
-        const res = await this.controlDevice(
-          { deviceQuery: l.id, action: "turn_on", brightnessPct: 18, color: "roxo" },
-          signal,
-        );
-        affected.push(...res.affected);
-      }
-      for (const tv of tvs) {
-        const res = await this.controlDevice(
-          { deviceQuery: tv.id, action: "turn_on" },
-          signal,
-        );
-        affected.push(...res.affected);
-      }
-      return { scene: "cinema", affected };
+      return applyScene("cinema", [
+        [lights, { action: "turn_on", brightnessPct: 18, color: "roxo" }],
+        [tvs, { action: "turn_on" }],
+      ]);
     }
 
     if (norm.includes("cheg") || norm.includes("casa") || norm.includes("normal")) {
-      for (const l of lights) {
-        const res = await this.controlDevice(
-          { deviceQuery: l.id, action: "turn_on", brightnessPct: 80, color: "branco quente" },
-          signal,
-        );
-        affected.push(...res.affected);
-      }
-      return { scene: "cheguei", affected };
+      return applyScene("cheguei", [
+        [lights, { action: "turn_on", brightnessPct: 80, color: "branco quente" }],
+      ]);
     }
 
     if (norm.includes("festa") || norm.includes("arco") || norm.includes("colorid") || norm.includes("balada")) {
-      for (const l of lights) {
-        const res = await this.controlDevice(
-          { deviceQuery: l.id, action: "turn_on", brightnessPct: 100, effect: "arco-íris" },
-          signal,
-        );
-        affected.push(...res.affected);
-      }
-      return { scene: "festa", affected };
+      return applyScene("festa", [
+        [lights, { action: "turn_on", brightnessPct: 100, effect: "arco-íris" }],
+      ]);
     }
 
     throw new Error(
