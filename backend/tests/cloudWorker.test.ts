@@ -240,6 +240,12 @@ describe("Etapa 6A — Segurança por PIN e Persistência SQLite (Cloudflare Wor
             ok: true,
             data: { app: "Spotify" },
           });
+        } else if (msg.command === "close_app") {
+          bridge.handleResult({
+            requestId: msg.requestId,
+            ok: true,
+            data: { app: "Spotify", closed: false, note: "pode pedir para salvar" },
+          });
         }
       }
     });
@@ -251,7 +257,13 @@ describe("Etapa 6A — Segurança por PIN e Persistência SQLite (Cloudflare Wor
 
     const app = await bridge.openApp("spotify");
     expect(app).toEqual({ ok: true, app: "Spotify" });
-    expect(sent).toHaveLength(2);
+    expect(await bridge.closeApp("spotify")).toEqual({
+      ok: true,
+      app: "Spotify",
+      closed: false,
+      note: "pode pedir para salvar",
+    });
+    expect(sent).toHaveLength(3);
 
     bridge.detach("ws-desktop-1");
     expect(bridge.isAvailable()).toBe(false);

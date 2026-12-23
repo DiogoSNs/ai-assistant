@@ -106,7 +106,7 @@ export function createSelfConfigTools(
           pcControl: {
             available: Boolean(deps.pcControl?.isAvailable()),
             capabilities: deps.pcControl?.isAvailable()
-              ? ["volume do PC (com histórico para voltar como estava)", "pausar/pular mídia", "abrir aplicativos", "bloquear tela ou desligar (com confirmação)"]
+              ? ["volume do PC (com histórico para voltar como estava)", "pausar/pular mídia", "abrir aplicativos", "fechar aplicativos ou a própria Kiki (com confirmação)", "bloquear tela ou desligar (com confirmação)"]
               : [],
           },
           otherBuiltIns: [

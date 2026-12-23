@@ -97,6 +97,8 @@ export const PcBridgeCommandSchema = z.enum([
   "set_mute",
   "media_control",
   "open_app",
+  "close_app",
+  "quit_kiki",
   "lock",
   "sleep",
   "shutdown",

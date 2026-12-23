@@ -108,6 +108,111 @@ const SAFE_APPS = {
   youtube: { label: "YouTube", ps: "Start-Process 'https://www.youtube.com'" },
 };
 
+/** Processo de cada app para fechar pelo mesmo caminho do X (o app ainda pode pedir para salvar). */
+const CLOSE_PROCESSES = {
+  Spotify: ["Spotify"],
+  "Google Chrome": ["chrome"],
+  "Microsoft Edge": ["msedge"],
+  "VS Code": ["Code"],
+  Discord: ["Discord"],
+  WhatsApp: ["WhatsApp", "WhatsApp.Root"],
+  Calculadora: ["CalculatorApp"],
+  "Bloco de Notas": ["Notepad"],
+  Terminal: ["WindowsTerminal"],
+};
+
+const CLOSE_WINDOWS_CSHARP = `
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class KikiWindows {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int max);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+  // Apps da loja (ex.: Calculadora) ficam dentro de uma moldura de outro processo; por isso olha os filhos
+  public static List<IntPtr> Find(int[] pids) {
+    var wanted = new HashSet<uint>();
+    foreach (var p in pids) wanted.Add((uint)p);
+    var found = new List<IntPtr>();
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h) || GetWindowTextLength(h) == 0) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      bool match = wanted.Contains(pid);
+      var cls = new System.Text.StringBuilder(64); GetClassName(h, cls, 64);
+      if (!match && cls.ToString() == "ApplicationFrameWindow") EnumChildWindows(h, (c, l2) => {
+        uint cp; GetWindowThreadProcessId(c, out cp);
+        if (wanted.Contains(cp)) match = true;
+        return !match;
+      }, IntPtr.Zero);
+      if (match) found.Add(h);
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static void Close(IntPtr h) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+}
+`;
+
+function findSafeApp(rawName) {
+  const key = String(rawName ?? "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const match = Object.hasOwn(SAFE_APPS, key) ? SAFE_APPS[key] : undefined;
+  if (!match) {
+    throw new Error(
+      `Aplicativo "${rawName}" não está na lista segura (disponíveis: Spotify, Chrome, Edge, VS Code, Discord, WhatsApp, Calculadora, Bloco de Notas, Explorador, Terminal e YouTube).`,
+    );
+  }
+  return match;
+}
+
+async function closeSafeApp(rawName) {
+  const { label } = findSafeApp(rawName);
+  if (label === "YouTube") {
+    throw new Error("O YouTube é uma aba do navegador; só dá para fechar o navegador inteiro.");
+  }
+  let raw;
+  if (label === "Explorador de Arquivos") {
+    // O explorer.exe também é a barra de tarefas: fecha só as janelas de pastas
+    raw = await runPowerShell(
+      `$w=@((New-Object -ComObject Shell.Application).Windows()); $n=$w.Count; $w | ForEach-Object { $_.Quit() }; Write-Output "$n|0"`,
+    );
+  } else {
+    const names = CLOSE_PROCESSES[label].map((n) => `'${n}'`).join(",");
+    raw = await runPowerShell(`
+$code = @'
+${CLOSE_WINDOWS_CSHARP}
+'@
+Add-Type -TypeDefinition $code -Language CSharp
+$ids = [int[]]@(Get-Process -Name ${names} -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+$found = [KikiWindows]::Find($ids)
+$n = $found.Count
+foreach ($h in $found) { [KikiWindows]::Close($h) }
+$left = $n
+for ($i = 0; $i -lt 8 -and $left -gt 0; $i++) { Start-Sleep -Milliseconds 250; $left = [KikiWindows]::Find($ids).Count }
+Write-Output "$n|$left"
+`);
+  }
+  const [found, left] = raw.split("|").map(Number);
+  if (!found) throw new Error(`${label} não está com nenhuma janela aberta.`);
+  return {
+    ok: true,
+    app: label,
+    closed: left === 0,
+    ...(left > 0
+      ? { note: "A janela continua aberta; o app pode estar perguntando se quer salvar." }
+      : {}),
+  };
+}
+
 async function runPowerShell(script) {
   const { stdout } = await execFileAsync(
     "powershell.exe",
@@ -226,21 +331,13 @@ async function executePcCommand(command, args = {}) {
     }
 
     case "open_app": {
-      const rawName = String(args.appName ?? "");
-      const key = rawName
-        .trim()
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "");
-      const match = SAFE_APPS[key];
-      if (!match) {
-        throw new Error(
-          `Aplicativo "${rawName}" não está na lista segura (disponíveis: Spotify, Chrome, Edge, VS Code, Discord, WhatsApp, Calculadora, Bloco de Notas, Explorador, Terminal e YouTube).`,
-        );
-      }
+      const match = findSafeApp(args.appName);
       await runPowerShell(match.ps);
       return { ok: true, app: match.label };
     }
+
+    case "close_app":
+      return closeSafeApp(args.appName);
 
     case "lock":
       await execFileAsync("rundll32.exe", ["user32.dll,LockWorkStation"], { timeout: 5_000 });

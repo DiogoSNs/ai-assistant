@@ -65,6 +65,8 @@ let wakeStatusDetail = fs.existsSync(MODEL_TAR_GZ)
   ? "Iniciando modelo offline..."
   : "Modelo offline não baixado (rode npm run setup:model)";
 let currentWakeMode = "sleeping";
+let quitTimer = null;
+let farewellStarted = false;
 let lastAssistantText = "";
 
 // Garante apenas 1 instância da Kiki aberta no Windows
@@ -300,6 +302,18 @@ function setAutoLaunchEnabled(enabled) {
   rebuildTrayMenu();
 }
 
+function quitKiki() {
+  isQuitting = true;
+  app.quit();
+}
+
+/** Fecha por voz: espera a Kiki terminar a despedida (ou no máximo 20s). */
+function quitAfterFarewell() {
+  clearTimeout(quitTimer);
+  farewellStarted = false;
+  quitTimer = setTimeout(quitKiki, 20_000);
+}
+
 function triggerHotkeyAction() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (!mainWindow.isVisible()) mainWindow.show();
@@ -371,10 +385,7 @@ function buildContextMenu() {
     { type: "separator" },
     {
       label: "Sair da Kiki",
-      click: () => {
-        isQuitting = true;
-        app.quit();
-      },
+      click: quitKiki,
     },
   ]);
 }
@@ -663,6 +674,10 @@ app.whenReady().then(() => {
   ipcMain.on("kiki:set-wake-mode", (ev, mode) => {
     if (!isTrustedSender(ev)) return;
     currentWakeMode = mode;
+    if (quitTimer) {
+      if (mode === "speaking") farewellStarted = true;
+      else if (farewellStarted) quitKiki();
+    }
     syncWakeWorkerMode();
   });
 
@@ -684,6 +699,10 @@ app.whenReady().then(() => {
   ipcMain.handle("kiki:pc-command", async (ev, { command, args }) => {
     if (!isTrustedSender(ev)) return { ok: false, error: "Origem não permitida." };
     try {
+      if (command === "quit_kiki") {
+        quitAfterFarewell();
+        return { ok: true, data: { action: "quit_kiki" } };
+      }
       const data = await executePcCommand(command, args);
       return { ok: true, data };
     } catch (err) {

@@ -1,5 +1,6 @@
 import type {
   PcAudioStatus,
+  PcCloseAppResult,
   PcControlProvider,
   PcMediaAction,
 } from "../integrations/pcControl.js";
@@ -197,6 +198,21 @@ export class RemotePcBridgeProvider implements PcControlProvider {
       ok: true,
       app: typeof data.app === "string" ? data.app : appName,
     };
+  }
+
+  public async closeApp(appName: string): Promise<PcCloseAppResult> {
+    const data = await this.invoke("close_app", { appName });
+    return {
+      ok: true,
+      app: typeof data.app === "string" ? data.app : appName,
+      closed: data.closed !== false,
+      ...(typeof data.note === "string" ? { note: data.note } : {}),
+    };
+  }
+
+  public async quitKiki(): Promise<{ ok: true; action: "quit_kiki" }> {
+    await this.invoke("quit_kiki");
+    return { ok: true, action: "quit_kiki" };
   }
 
   public async lockScreen(): Promise<{ ok: true; action: "lock" }> {

@@ -15,6 +15,8 @@ const PcControlArgsSchema = z.object({
     "media_next",
     "media_previous",
     "open_app",
+    "close_app",
+    "close_kiki",
     "lock",
     "sleep",
     "shutdown",
@@ -26,7 +28,7 @@ const PcControlArgsSchema = z.object({
 
 /**
  * Ferramenta de controle do PC Windows (volume master, mudo, mídia geral e energia).
- * Ações críticas (`lock`, `sleep`, `shutdown`) SEMPRE exigem confirmação verbal
+ * Ações críticas (`close_app`, `close_kiki`, `lock`, `sleep`, `shutdown`) SEMPRE exigem confirmação verbal
  * antes de executar (hierarquia de segurança inspirada no OpenUltron).
  */
 export function createPcControlTool(
@@ -35,7 +37,7 @@ export function createPcControlTool(
   return {
     name: "pc_control",
     description:
-      "Controla o computador/notebook Windows do Didi: ler/mudar/restaurar volume do Windows (use restore_volume quando ele pedir 'volta o volume como estava antes'), mutar/desmutar, pausar/retomar/avançar mídia geral (YouTube/vídeos), abrir aplicativos (Spotify, Chrome, Edge, VS Code, Discord, WhatsApp, Calculadora, Bloco de Notas, Explorador, Terminal, YouTube), bloquear tela (lock), suspender (sleep) ou desligar (shutdown). Ações críticas (lock/sleep/shutdown) pedem confirmação automática.",
+      "Controla o computador/notebook Windows do Didi: ler/mudar/restaurar volume do Windows (use restore_volume quando ele pedir 'volta o volume como estava antes'), mutar/desmutar, pausar/retomar/avançar mídia geral (YouTube/vídeos), abrir aplicativos (Spotify, Chrome, Edge, VS Code, Discord, WhatsApp, Calculadora, Bloco de Notas, Explorador, Terminal, YouTube), fechar esses mesmos aplicativos (close_app), fechar a própria Kiki no computador (close_kiki, quando ele disser 'fecha a Kiki', 'pode se fechar' ou 'fecha você'), bloquear tela (lock), suspender (sleep) ou desligar (shutdown). Ações críticas (close_app/close_kiki/lock/sleep/shutdown) pedem confirmação automática.",
     activity: "smart_home",
     jsonSchema: {
       type: "object",
@@ -55,6 +57,8 @@ export function createPcControlTool(
             "media_next",
             "media_previous",
             "open_app",
+            "close_app",
+            "close_kiki",
             "lock",
             "sleep",
             "shutdown",
@@ -73,7 +77,7 @@ export function createPcControlTool(
         appName: {
           type: "string",
           description:
-            "Nome do aplicativo para abrir quando action='open_app' (ex.: 'spotify', 'vscode', 'chrome', 'discord', 'whatsapp', 'calculadora', 'youtube').",
+            "Nome do aplicativo quando action='open_app' ou 'close_app' (ex.: 'spotify', 'vscode', 'chrome', 'discord', 'whatsapp', 'calculadora', 'youtube').",
         },
       },
       required: ["action"],
@@ -86,6 +90,21 @@ export function createPcControlTool(
           "Controle local do computador não está disponível neste ambiente.",
         );
       }
+
+      const closeKiki = async () => {
+        if (!pc.quitKiki) {
+          throw new Error("Só dá para fechar a Kiki por voz no app do PC.");
+        }
+        const quit = async () =>
+          JSON.stringify({
+            ...(await pc.quitKiki!()),
+            instruction:
+              "A Kiki vai fechar assim que terminar de falar. Despeça-se em uma frase curta e carinhosa, sem fazer perguntas.",
+          });
+        return ctx.confirmation
+          ? JSON.stringify(ctx.confirmation.request("fechar a Kiki no computador", quit))
+          : quit();
+      };
 
       switch (args.action) {
         case "get_volume":
@@ -129,6 +148,24 @@ export function createPcControlTool(
           }
           return JSON.stringify(await pc.openApp(args.appName));
         }
+
+        case "close_app": {
+          const { appName } = args;
+          if (!appName) {
+            throw new Error("Informe o nome do aplicativo em appName.");
+          }
+          if (/^(?:a\s+)?kiki$/i.test(appName)) return closeKiki();
+          if (!pc.closeApp) {
+            throw new Error("Fechar aplicativos só funciona com o app da Kiki aberto no PC.");
+          }
+          const close = async () => JSON.stringify(await pc.closeApp!(appName));
+          return ctx.confirmation
+            ? JSON.stringify(ctx.confirmation.request(`fechar o aplicativo ${appName}`, close))
+            : close();
+        }
+
+        case "close_kiki":
+          return closeKiki();
 
         case "lock":
           if (ctx.confirmation) {

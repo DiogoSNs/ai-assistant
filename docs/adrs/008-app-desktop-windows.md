@@ -25,8 +25,8 @@ Com o Cérebro da Kiki rodando 24/7 no Cloudflare Workers (`https://kiki.diogosn
 3. **Ponte Segura de Controle do PC via WebSocket (`pc_command` / `pc_command_result`):**
    - Em vez de abrir portas locais ou depender de túnel externo, o app Electron aproveita o túnel WebSocket (`/ws`) já autenticado por PIN com o `KikiBrainDO`.
    - No `hello`, o app anuncia `capabilities: { audio: true, pcControl: true }`.
-   - O `KikiBrainDO` mantém uma instância de `RemotePcBridgeProvider` (`PcControlProvider`) que encaminha comandos (`get_volume`, `set_volume`, `adjust_volume`, `restore_volume`, `set_mute`, `media_control`, `open_app`, `lock`, `sleep`, `shutdown`) ao Electron conectado — permitindo controlar o PC tanto pelo app desktop quanto pelo celular Android enquanto o PC estiver ligado.
-   - Ações críticas (`lock`, `sleep`, `shutdown`) continuam passando pela confirmação verbal obrigatória do `ConfirmationManager`, e `open_app` usa uma lista segura (*allowlist*) de aplicativos comuns do Windows.
+   - O `KikiBrainDO` mantém uma instância de `RemotePcBridgeProvider` (`PcControlProvider`) que encaminha comandos (`get_volume`, `set_volume`, `adjust_volume`, `restore_volume`, `set_mute`, `media_control`, `open_app`, `close_app`, `quit_kiki`, `lock`, `sleep`, `shutdown`) ao Electron conectado — permitindo controlar o PC tanto pelo app desktop quanto pelo celular Android enquanto o PC estiver ligado.
+   - Ações críticas (`close_app`, `quit_kiki`, `lock`, `sleep`, `shutdown`) continuam passando pela confirmação verbal obrigatória do `ConfirmationManager`, e `open_app` usa uma lista segura (*allowlist*) de aplicativos comuns do Windows. `close_app` fecha as janelas como o X faria, sem forçar, para o aplicativo poder pedir para salvar.
 
 4. **Wake-Word Offline ("Kiki") + Palavras de Parada no Desktop:**
    - Como o Electron não possui acesso à API proprietária `webkitSpeechRecognition` do Google Chrome, o app desktop expõe uma ponte `window.kikiDesktop` (via `preload.js` com `contextIsolation: true`) para:

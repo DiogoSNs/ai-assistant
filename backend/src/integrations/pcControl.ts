@@ -17,6 +17,13 @@ export interface PcAudioStatus {
 
 export type PcMediaAction = "play_pause" | "next" | "previous";
 
+export interface PcCloseAppResult {
+  ok: true;
+  app: string;
+  closed: boolean;
+  note?: string;
+}
+
 export interface PcControlProvider {
   readonly name: string;
   isAvailable(): boolean;
@@ -27,6 +34,10 @@ export interface PcControlProvider {
   setMute(muted: boolean): Promise<PcAudioStatus>;
   mediaControl(action: PcMediaAction): Promise<{ ok: true; action: PcMediaAction }>;
   openApp?(appName: string): Promise<{ ok: true; app: string }>;
+  /** Fecha as janelas do app como o X faria; `closed: false` se ele ainda estiver aberto. */
+  closeApp?(appName: string): Promise<PcCloseAppResult>;
+  /** Encerra o app desktop da Kiki depois da despedida. */
+  quitKiki?(): Promise<{ ok: true; action: "quit_kiki" }>;
   lockScreen(): Promise<{ ok: true; action: "lock" }>;
   sleepPc(): Promise<{ ok: true; action: "sleep" }>;
   shutdownPc(): Promise<{ ok: true; action: "shutdown" }>;
@@ -372,6 +383,16 @@ export class MockPcControlProvider implements PcControlProvider {
 
   public isAvailable(): boolean {
     return true;
+  }
+
+  public async closeApp(appName: string): Promise<PcCloseAppResult> {
+    this.lastAction = `close:${appName}`;
+    return { ok: true, app: appName, closed: true };
+  }
+
+  public async quitKiki(): Promise<{ ok: true; action: "quit_kiki" }> {
+    this.lastAction = "quit_kiki";
+    return { ok: true, action: "quit_kiki" };
   }
 
   public async getAudioStatus(): Promise<PcAudioStatus> {

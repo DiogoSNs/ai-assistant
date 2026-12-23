@@ -322,6 +322,36 @@ describe("Controle do PC Windows & Hierarquia de Confirmação de Segurança (Ul
     vi.useRealTimers();
   });
 
+  it("só fecha aplicativos e a própria Kiki depois da confirmação", async () => {
+    const pc = new MockPcControlProvider();
+    const confirmation = new ConfirmationManager(30_000);
+    const tool = createPcControlTool(pc);
+    const ctx = {
+      timeZone: "America/Sao_Paulo",
+      signal: new AbortController().signal,
+      confirmation,
+    };
+
+    const askApp = JSON.parse(
+      await tool.execute({ action: "close_app", appName: "spotify", step: 15 }, ctx),
+    );
+    expect(askApp.confirmationRequired).toBe(true);
+    expect(pc.lastAction).toBeUndefined();
+    confirmation.beginTurn();
+    await confirmation.confirm();
+    expect(pc.lastAction).toBe("close:spotify");
+
+    // "fecha o aplicativo Kiki" também vale como fechar a própria Kiki
+    const askKiki = JSON.parse(
+      await tool.execute({ action: "close_app", appName: "Kiki", step: 15 }, ctx),
+    );
+    expect(askKiki.confirmationRequired).toBe(true);
+    expect(pc.lastAction).toBe("close:spotify");
+    confirmation.beginTurn();
+    await confirmation.confirm();
+    expect(pc.lastAction).toBe("quit_kiki");
+  });
+
   it("ajusta volume/mudo/mídia direto, mas exige confirmação verbal antes de desligar PC ou casa inteira", async () => {
     const home = new VirtualHomeProvider();
     const pc = new MockPcControlProvider();
