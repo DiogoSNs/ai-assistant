@@ -355,7 +355,7 @@ const AddToPlaylistArgsSchema = z.object({
  */
 export function createSpotifyTools(
   auth: SpotifyAuthManager,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = (...args) => fetch(...args),
 ) {
   const nowPlayingTool: ToolDefinition<Record<string, never>> = {
     name: "spotify_now_playing",

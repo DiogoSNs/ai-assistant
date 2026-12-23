@@ -638,7 +638,8 @@ export class HomeAssistantProvider implements SmartHomeProvider {
   constructor(options: HomeAssistantProviderOptions) {
     this.baseUrl = options.baseUrl.trim().replace(/\/+$/, "");
     this.token = options.token.trim();
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl =
+      options.fetchImpl ?? ((...args) => fetch(...args));
   }
 
   private get headers(): Record<string, string> {
@@ -1074,7 +1075,8 @@ export class WebhookBridgeSmartHomeProvider implements SmartHomeProvider {
     this.inner = inner;
     this.mode = inner.mode;
     this.webhookUrl = options.webhookUrl.trim();
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl =
+      options.fetchImpl ?? ((...args) => fetch(...args));
   }
 
   private async notifyBridge(

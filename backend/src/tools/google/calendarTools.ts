@@ -135,7 +135,7 @@ async function fetchEventsForAccount(params: {
  */
 export function createGoogleCalendarTools(
   auth: GoogleAuthManager,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = (...args) => fetch(...args),
 ): [
   ToolDefinition<z.infer<typeof ListEventsArgsSchema>>,
   ToolDefinition<z.infer<typeof CreateEventArgsSchema>>,

@@ -83,7 +83,7 @@ async function fetchTasksForAccount(params: {
  */
 export function createGoogleTasksTools(
   auth: GoogleAuthManager,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = (...args) => fetch(...args),
 ): [
   ToolDefinition<z.infer<typeof ListTasksArgsSchema>>,
   ToolDefinition<z.infer<typeof CreateTaskArgsSchema>>,

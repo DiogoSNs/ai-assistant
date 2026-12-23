@@ -113,7 +113,8 @@ export class GoogleAuthManager {
       options.redirectUri?.trim() ||
       "http://localhost:3001/auth/google/callback";
     this.store = options.store ?? new FileGoogleTokenStore();
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl =
+      options.fetchImpl ?? ((...args) => fetch(...args));
   }
 
   /** Indica se Client ID e Client Secret foram configurados no .env. */

@@ -101,7 +101,7 @@ async function fetchEmailsForAccount(params: {
  */
 export function createGmailReadTool(
   auth: GoogleAuthManager,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = (...args) => fetch(...args),
 ): ToolDefinition<z.infer<typeof ListEmailsArgsSchema>> {
   return {
     name: "list_recent_emails",

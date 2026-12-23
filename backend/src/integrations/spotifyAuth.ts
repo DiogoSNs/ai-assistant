@@ -103,7 +103,8 @@ export class SpotifyAuthManager {
       options.redirectUri?.trim() ||
       "http://127.0.0.1:3001/auth/spotify/callback";
     this.store = options.store ?? new FileSpotifyTokenStore();
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl =
+      options.fetchImpl ?? ((...args) => fetch(...args));
   }
 
   public isConfigured(): boolean {
