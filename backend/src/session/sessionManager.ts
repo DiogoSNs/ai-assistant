@@ -96,6 +96,7 @@ export class AssistantSession {
   public voice: string;
   public aiProviderPreference: AiProviderPreference = "auto";
   public audioEnabled = false;
+  public alwaysStandby = false;
   public volumePercent = 100;
   public previousVolumePercent?: number;
   public location?: DeviceLocation;
@@ -163,6 +164,11 @@ export class AssistantSession {
       case "hello":
         this.deviceId = message.deviceId;
         this.audioEnabled = Boolean(message.capabilities?.audio);
+        this.alwaysStandby = Boolean(message.capabilities?.alwaysStandby);
+        if (this.alwaysStandby && this.state === "sleeping") {
+          this.state = "standby";
+          this.mood = "neutral";
+        }
         this.emit({
           type: "welcome",
           sessionId: this.sessionId,
@@ -195,8 +201,13 @@ export class AssistantSession {
         return;
 
       case "wake_word":
-        // Em 'sleeping' o dispositivo precisa ser acordado primeiro (economia de energia)
+        // Em 'sleeping' no ESP32 precisa acordar primeiro (economia de bateria);
+        // no PC Desktop (`alwaysStandby`), dizer "Kiki" acorda direto sem precisar tocar!
         if (this.state === "sleeping") {
+          if (this.alwaysStandby) {
+            this.enterListening(false, "wake_word");
+            return;
+          }
           this.emit({
             type: "error",
             code: "INVALID_TRANSITION",
@@ -645,12 +656,15 @@ export class AssistantSession {
     this.pendingStandbyAfterPlayback = false;
     this.transition("standby", "neutral", undefined, false, reason);
 
-    // Se ninguém interagir durante o tempo de standby, volta para modo soneca
-    this.standbyTimer = setTimeout(() => {
-      if (this.state === "standby") {
-        this.enterSleeping("idle_timeout");
-      }
-    }, this.config.standbyTimeoutMs);
+    // No ESP32/navegador, se ninguém interagir durante o tempo de standby, entra em modo soneca.
+    // No PC Desktop (`alwaysStandby`), fica sempre em standby pronta para ouvir "Kiki" sem exigir toque!
+    if (!this.alwaysStandby) {
+      this.standbyTimer = setTimeout(() => {
+        if (this.state === "standby") {
+          this.enterSleeping("idle_timeout");
+        }
+      }, this.config.standbyTimeoutMs);
+    }
   }
 
   private enterListening(followUp: boolean, reason: string): void {

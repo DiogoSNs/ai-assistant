@@ -247,4 +247,35 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
     expect(isNonSpeechTranscript("Obrigado por assistir.")).toBe(true);
     expect(isNonSpeechTranscript("Kiki, aumenta o volume")).toBe(false);
   });
+
+  it("no PC Desktop (alwaysStandby), inicia em standby permanente e aceita wake_word sem toque", async () => {
+    vi.useFakeTimers();
+    const events: ServerMessage[] = [];
+    const session = new AssistantSession((msg) => events.push(msg), {
+      standbyTimeoutMs: 10_000,
+    });
+
+    await session.handleMessage({
+      type: "hello",
+      deviceId: "kiki-windows-desktop",
+      clientType: "simulator",
+      protocolVersion: PROTOCOL_VERSION,
+      capabilities: { audio: true, pcControl: true, alwaysStandby: true },
+    });
+
+    // Já nasce em standby no PC (não exige toque para acordar!)
+    expect(session.state).toBe("standby");
+
+    // Mesmo após passar muito tempo ocioso, continua em standby (nunca cai para sleeping!)
+    vi.advanceTimersByTime(600_000);
+    expect(session.state).toBe("standby");
+
+    // Mesmo se o usuário pedir para dormir, dizer "Kiki" acorda direto
+    await session.handleMessage({ type: "sleep", reason: "manual" });
+    expect(session.state).toBe("sleeping");
+    await session.handleMessage({ type: "wake_word", keyword: "kiki" });
+    expect(session.state).toBe("listening");
+
+    session.dispose();
+  });
 });
