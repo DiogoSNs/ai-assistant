@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Kiki Wake-Word Offline Worker</title>
+</head>
+<body>
+  <script src="/vosk.js"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      const bridge = window.kikiWakeBridge;
+      const MODEL_URL = "/model.tar.gz";
+
+      const WAKE_GRAMMAR = JSON.stringify([
+        "kiki",
+        "quiqui",
+        "quique",
+        "kike",
+        "qui que",
+        "que que",
+        "oi kiki",
+        "ei kiki",
+        "fala kiki",
+        "[unk]",
+      ]);
+
+      const INTERRUPT_GRAMMAR = JSON.stringify([
+        "pode parar",
+        "para kiki",
+        "kiki para",
+        "silêncio",
+        "silencio",
+        "chega",
+        "tá bom",
+        "ta bom",
+        "já entendi",
+        "ja entendi",
+        "entendi",
+        "[unk]",
+      ]);
+
+      const WAKE_REGEX =
+        /\b(?:kiki|quiqui|quique|kike|ki\s*ki|qui\s+que|que\s+que)\b/i;
+      const INTERRUPT_REGEX =
+        /\b(?:pode\s+parar|para\s+kiki|kiki\s+para|sil[eê]ncio|chega|t[aá]\s+bom|j[aá]\s+entendi|entendi)\b/i;
+
+      let model = null;
+      let standbyRec = null;
+      let speakingRec = null;
+      let currentMode = "sleeping";
+      let lastAssistantText = "";
+      let cooldownUntil = 0;
+
+      let mediaStream = null;
+      let audioCtx = null;
+      let processorNode = null;
+      let sourceNode = null;
+
+      function handleRecognizedText(rawText) {
+        const text = String(rawText || "").trim();
+        if (!text || Date.now() < cooldownUntil) return;
+
+        if (currentMode === "standby") {
+          const m = text.match(WAKE_REGEX);
+          if (m) {
+            cooldownUntil = Date.now() + 1800;
+            stopMicCapture();
+            bridge.sendWakeDetected(m[0]);
+          }
+          return;
+        }
+
+        if (currentMode === "speaking") {
+          const m = text.match(INTERRUPT_REGEX);
+          if (m) {
+            if (
+              lastAssistantText &&
+              lastAssistantText.toLowerCase().includes(m[0].toLowerCase())
+            ) {
+              return;
+            }
+            cooldownUntil = Date.now() + 1500;
+            stopMicCapture();
+            bridge.sendInterruptDetected(m[0]);
+          }
+        }
+      }
+
+      async function initModel() {
+        if (!window.Vosk || typeof window.Vosk.createModel !== "function") {
+          bridge.sendStatus("error", "vosk-browser não carregou.");
+          return;
+        }
+        bridge.sendStatus("loading", "Carregando modelo PT-BR offline...");
+        try {
+          model = await window.Vosk.createModel(MODEL_URL);
+          standbyRec = new model.KaldiRecognizer(16000, WAKE_GRAMMAR);
+          speakingRec = new model.KaldiRecognizer(16000, INTERRUPT_GRAMMAR);
+
+          const attachHandlers = (rec) => {
+            rec.on("result", (msg) => handleRecognizedText(msg?.result?.text));
+            rec.on("partialresult", (msg) => handleRecognizedText(msg?.result?.partial));
+          };
+          attachHandlers(standbyRec);
+          attachHandlers(speakingRec);
+
+          bridge.sendStatus("ready", "Wake-word offline PT-BR pronto");
+          if (currentMode === "standby" || currentMode === "speaking") {
+            startMicCapture();
+          }
+        } catch (err) {
+          bridge.sendStatus(
+            "error",
+            err && err.message ? err.message : "Falha ao carregar modelo offline.",
+          );
+        }
+      }
+
+      async function startMicCapture() {
+        if (!model || mediaStream) return;
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              channelCount: 1,
+            },
+          });
+
+          // Se o modo mudou enquanto aguardava o microfone abrir, solta imediatamente
+          if (currentMode !== "standby" && currentMode !== "speaking") {
+            stopMicCapture();
+            return;
+          }
+
+          audioCtx = new AudioContext({ sampleRate: 16000 });
+          sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+          processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+
+          processorNode.onaudioprocess = (ev) => {
+            if (!model) return;
+            const activeRec =
+              currentMode === "standby"
+                ? standbyRec
+                : currentMode === "speaking"
+                  ? speakingRec
+                  : null;
+            if (!activeRec) return;
+            try {
+              activeRec.acceptWaveform(ev.inputBuffer);
+            } catch {}
+          };
+
+          sourceNode.connect(processorNode);
+          processorNode.connect(audioCtx.destination);
+        } catch (err) {
+          stopMicCapture();
+          bridge.sendStatus(
+            "error",
+            err && err.message ? `Microfone indisponível: ${err.message}` : "Microfone indisponível",
+          );
+        }
+      }
+
+      function stopMicCapture() {
+        if (processorNode) {
+          try {
+            processorNode.onaudioprocess = null;
+            processorNode.disconnect();
+          } catch {}
+          processorNode = null;
+        }
+        if (sourceNode) {
+          try {
+            sourceNode.disconnect();
+          } catch {}
+          sourceNode = null;
+        }
+        if (mediaStream) {
+          mediaStream.getTracks().forEach((t) => t.stop());
+          mediaStream = null;
+        }
+        if (audioCtx) {
+          audioCtx.close().catch(() => {});
+          audioCtx = null;
+        }
+      }
+
+      bridge.onModeChange(({ mode, lastAssistantText: assistantText }) => {
+        if (typeof assistantText === "string") {
+          lastAssistantText = assistantText;
+        }
+        currentMode = mode || "sleeping";
+
+        if (currentMode === "standby" || currentMode === "speaking") {
+          if (model && !mediaStream) {
+            // Pequeno atraso para garantir que o MediaRecorder principal já soltou o microfone
+            setTimeout(() => {
+              if (currentMode === "standby" || currentMode === "speaking") {
+                startMicCapture();
+              }
+            }, 220);
+          }
+        } else {
+          stopMicCapture();
+        }
+      });
+
+      initModel();
+    })();
+  </script>
+</body>
+</html>

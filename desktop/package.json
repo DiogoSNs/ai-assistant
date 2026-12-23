@@ -1,0 +1,17 @@
+{
+  "name": "kiki-desktop",
+  "version": "0.1.0",
+  "description": "App Desktop flutuante redondo da Kiki para Windows (Electron + wake-word offline + ponte de controle local do PC)",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node scripts/launch.mjs",
+    "setup:model": "node scripts/setup-model.mjs",
+    "shortcut": "node scripts/create-shortcut.mjs"
+  },
+  "dependencies": {
+    "vosk-browser": "^0.0.8"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5"
+  }
+}
