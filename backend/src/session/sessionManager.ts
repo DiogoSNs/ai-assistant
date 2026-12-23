@@ -37,12 +37,13 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   voiceTimeoutMs: 15_000,
 };
 
-/** Expressões naturais que colocam a Kiki em modo soneca imediatamente. */
-const SLEEP_COMMAND_PATTERNS = [
-  /\bpode\s+descansar\b/i,
-  /\bvai\s+dormir\b/i,
-  /\bmodo\s+soneca\b/i,
-];
+/**
+ * Comando DIRETO para a Kiki dormir. A frase inteira precisa ser o comando (com
+ * vocativos/cortesias em volta), senão "que horas meu irmão vai dormir?" a desligaria.
+ * Avaliado sobre texto sem acentos, em minúsculas e sem pontuação.
+ */
+const SLEEP_COMMAND_PATTERN =
+  /^(?:(?:ok|ta|bom|beleza|entao|valeu|obrigad[oa]|tchau|boa noite|e|kiki|agora|ja|voce)\s+)*(?:(?:voce\s+)?(?:ja\s+)?pode\s+(?:ir\s+)?(?:descansar|dormir)|vai\s+(?:descansar|dormir)|(?:(?:entra|entrar|ativa|ativar|liga|ligar)\s+)?(?:(?:em|no|o)\s+)?modo\s+soneca)(?:\s+(?:kiki|agora|ja|entao|um pouco|um pouquinho|por favor|por hoje|ta|bem|viu|valeu|obrigad[oa]|tchau|boa noite|ate amanha|ate mais|ate logo))*$/;
 
 /** Ferramentas de reprodução de música após as quais NÃO devemos abrir os 5s de microfone (evita captar a música). */
 const SKIP_FOLLOW_UP_TOOLS = new Set([
@@ -64,9 +65,16 @@ export function isNonSpeechTranscript(text: string): boolean {
   return NON_SPEECH_TRANSCRIPT_PATTERNS.some((pattern) => pattern.test(clean));
 }
 
-/** Verifica se o texto do usuário contém uma intenção explícita de descanso. */
+/** Verifica se o texto do usuário é um comando direto de descanso. */
 export function isSleepCommand(text: string): boolean {
-  return SLEEP_COMMAND_PATTERNS.some((pattern) => pattern.test(text));
+  const clean = text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return SLEEP_COMMAND_PATTERN.test(clean);
 }
 
 export interface AssistantSessionOptions {

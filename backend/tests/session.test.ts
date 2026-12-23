@@ -9,6 +9,7 @@ import {
 import {
   AssistantSession,
   isNonSpeechTranscript,
+  isSleepCommand,
 } from "../src/session/sessionManager.js";
 import { ToolRegistry } from "../src/tools/registry.js";
 import { z } from "zod";
@@ -246,6 +247,26 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
     expect(isNonSpeechTranscript("(Música animada)")).toBe(true);
     expect(isNonSpeechTranscript("Obrigado por assistir.")).toBe(true);
     expect(isNonSpeechTranscript("Kiki, aumenta o volume")).toBe(false);
+  });
+
+  it("só dorme com comando direto, sem confundir com frases sobre dormir", () => {
+    for (const text of [
+      "pode descansar",
+      "Kiki, pode descansar!",
+      "Vai dormir, Kiki.",
+      "Ok Kiki, já pode ir dormir, boa noite",
+      "ativa o modo soneca",
+    ]) {
+      expect(isSleepCommand(text), text).toBe(true);
+    }
+    for (const text of [
+      "que horas o meu irmão vai dormir?",
+      "não vai dormir ainda",
+      "o que é modo soneca?",
+      "me lembra que a Ana vai dormir aqui",
+    ]) {
+      expect(isSleepCommand(text), text).toBe(false);
+    }
   });
 
   it("no PC Desktop (alwaysStandby), inicia em standby permanente e aceita wake_word sem toque", async () => {
