@@ -36,8 +36,8 @@ import {
 import {
   PinRateLimiter,
   normalizeClientKey,
+  withFallbackGuard,
   type AttemptMap,
-  type PinGuard,
 } from "./security/pinRateLimiter.js";
 import { ReminderService } from "./session/reminders.js";
 import { AssistantSession } from "./session/sessionManager.js";
@@ -107,9 +107,8 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
 
   constructor(ctx: DurableObjectState, env: WorkerSecretsEnv) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => {
-      initKikiSqliteSchema(this.ctx.storage.sql);
-    });
+    // Síncrono de propósito: os lembretes abaixo já leem a tabela
+    initKikiSqliteSchema(this.ctx.storage.sql);
     this.kv = new SqliteKvStore(this.ctx.storage.sql);
     this.mochiGifs = new SqliteMochiGifStore(this.ctx.storage.sql);
     this.pinLimiter = new PinRateLimiter({
@@ -420,6 +419,8 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
   }
 }
 
+const localPinLimiter = new PinRateLimiter();
+
 const PUBLIC_ASSET_PATHS = new Set([
   "/manifest.json",
   "/icon.svg",
@@ -448,11 +449,14 @@ export default {
       // 2. Endpoints de autenticação por PIN (POST desbloqueia com cookie seguro, DELETE sai)
       const expectedPin = env.KIKI_ACCESS_PIN?.trim();
       const stub = env.KIKI_BRAIN.getByName("didi-main");
-      const guard: PinGuard = {
-        retryAfter: (client) => stub.pinRetryAfter(client),
-        recordFailure: (client, guess) => stub.pinFailed(client, guess),
-        recordSuccess: (client) => stub.pinSucceeded(client),
-      };
+      const guard = withFallbackGuard(
+        {
+          retryAfter: (client) => stub.pinRetryAfter(client),
+          recordFailure: (client, guess) => stub.pinFailed(client, guess),
+          recordSuccess: (client) => stub.pinSucceeded(client),
+        },
+        localPinLimiter,
+      );
       const client = normalizeClientKey(request.headers.get("cf-connecting-ip"));
 
       // Publicada sem PIN, a Kiki fica fechada em vez de aberta para a internet inteira

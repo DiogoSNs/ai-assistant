@@ -25,6 +25,29 @@ export interface PinGuard {
   recordSuccess(client: string): void | Promise<void>;
 }
 
+/**
+ * Logo após uma publicação, o Durable Object pode seguir minutos no código antigo,
+ * sem estes métodos. Nesse intervalo, conta as tentativas localmente em vez de derrubar o site.
+ */
+export function withFallbackGuard(primary: PinGuard, fallback: PinGuard): PinGuard {
+  const attempt = async <T>(
+    call: (guard: PinGuard) => T | Promise<T>,
+  ): Promise<T> => {
+    try {
+      return await call(primary);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (!msg.includes("does not implement the method")) throw error;
+      return call(fallback);
+    }
+  };
+  return {
+    retryAfter: (client) => attempt((g) => g.retryAfter(client)),
+    recordFailure: (client, guess) => attempt((g) => g.recordFailure(client, guess)),
+    recordSuccess: (client) => attempt((g) => g.recordSuccess(client)),
+  };
+}
+
 const WINDOW_MS = 15 * 60_000;
 const MAX_FAILURES_PER_CLIENT = 5;
 /** Barra ataques distribuídos. Aparelhos já autenticados por cookie não são afetados. */
