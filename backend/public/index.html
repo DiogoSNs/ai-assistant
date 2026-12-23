@@ -720,9 +720,150 @@
     }
 
     .footer-link:hover { color: #ffffff; }
+
+    /* =====================================================================
+       Modo App Desktop Windows (Electron — janela redonda transparente)
+       ===================================================================== */
+    html.desktop-mode,
+    body.desktop-mode,
+    body.desktop-mode #stage-root {
+      background: transparent !important;
+      background-color: transparent !important;
+    }
+
+    #desktop-drag-bar {
+      display: none;
+    }
+
+    body.desktop-mode #desktop-drag-bar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: fixed;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 90px;
+      height: 24px;
+      border-radius: 999px;
+      z-index: 60;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    body.desktop-mode #desktop-drag-bar:active {
+      cursor: grabbing;
+    }
+
+    body.desktop-mode #desktop-drag-bar::after {
+      content: "";
+      display: block;
+      width: 34px;
+      height: 3.5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.34);
+      opacity: 0;
+      transition: opacity 0.2s ease, background 0.2s ease;
+    }
+
+    body.desktop-mode:hover #desktop-drag-bar::after {
+      opacity: 1;
+    }
+
+    body.desktop-mode #desktop-drag-bar:hover::after {
+      background: rgba(255, 255, 255, 0.78);
+    }
+
+    /* No Desktop compacto (304x320), o círculo de 244px fica centrado em (152, 180) — 100% abaixo de y=34px */
+    body.desktop-mode:not(.desktop-expanded) #stage-root {
+      display: block;
+    }
+
+    body.desktop-mode:not(.desktop-expanded) #face-shell.round-frame {
+      position: fixed;
+      top: 58px;
+      left: 30px;
+      width: 244px;
+      height: 244px;
+      border-radius: 50%;
+      background: #000000;
+      border: none;
+      outline: none;
+      box-shadow: none;
+    }
+
+    body.desktop-mode:not(.desktop-expanded) #kiki-canvas,
+    body.desktop-mode:not(.desktop-expanded) #mochi-overlay {
+      border-radius: 50%;
+      clip-path: circle(50% at 50% 50%);
+    }
+
+    body.desktop-mode:not(.desktop-expanded) #mochi-gif {
+      width: 96%;
+      max-height: 90%;
+    }
+
+    /* Botão satélite do menu centrado em (34, 58) — 100% abaixo da faixa DWM do Windows! */
+    body.desktop-mode:not(.desktop-expanded) #btn-menu {
+      top: 42px;
+      left: 18px;
+      width: 32px;
+      height: 32px;
+      background: rgba(12, 13, 18, 0.94);
+      border: 1.5px solid rgba(255, 255, 255, 0.22);
+      box-shadow: none;
+      opacity: 0;
+    }
+
+    body.desktop-mode:not(.desktop-expanded):hover #btn-menu {
+      opacity: 0.78;
+    }
+
+    body.desktop-mode:not(.desktop-expanded) #btn-menu:hover {
+      opacity: 1;
+      background: rgba(24, 26, 34, 0.98);
+    }
+
+    body.desktop-mode.desktop-expanded #desktop-drag-bar {
+      top: 8px;
+    }
+
+    body.desktop-mode:not(.desktop-expanded):hover #btn-menu {
+      opacity: 0.6;
+    }
+
+    body.desktop-mode:not(.desktop-expanded) #btn-menu:hover {
+      opacity: 1;
+    }
+
+    body.desktop-mode:not(.desktop-expanded) #subtitle-bar {
+      bottom: 20px;
+      max-width: 82vw;
+      font-size: 11.5px;
+      padding: 5px 12px;
+    }
+
+    body.desktop-mode.desktop-expanded {
+      background: #000000 !important;
+      border-radius: 20px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    body.desktop-mode.desktop-expanded #stage-root {
+      background: #000000 !important;
+      padding-left: 340px;
+    }
+
+    body.desktop-mode.desktop-expanded #face-shell.round-frame {
+      width: min(82vh, 360px);
+      height: min(82vh, 360px);
+    }
   </style>
 </head>
 <body>
+  <!-- Alça discreta no topo para arrastar a Kiki no modo Desktop (aparece ao passar o mouse) -->
+  <div id="desktop-drag-bar" title="Arrastar Kiki"></div>
+
   <!-- Palco OLED 100% limpo -->
   <main id="stage-root">
     <div id="face-shell" class="round-frame">

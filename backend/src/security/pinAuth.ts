@@ -173,6 +173,9 @@ export function renderPinUnlockHtml(nextPath: string = "/"): string {
     </form>
   </div>
   <script>
+    if (window.kikiDesktop && window.kikiDesktop.setExpanded) {
+      window.kikiDesktop.setExpanded(true);
+    }
     const form = document.getElementById("pin-form");
     const input = document.getElementById("pin-input");
     const err = document.getElementById("pin-err");

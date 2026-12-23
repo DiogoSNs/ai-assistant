@@ -19,6 +19,12 @@
     /\b(?:pode\s+parar|kiki\s+para|para\s+kiki|sil[eê]ncio|chega|t[aá]\s+bom|beleza\s+entendi|ok\s+entendi|j[aá]\s+entendi|entendi)\b/i;
 
   const $ = (id) => document.getElementById(id);
+  const desktopApi = window.kikiDesktop && window.kikiDesktop.isDesktop ? window.kikiDesktop : null;
+  if (desktopApi) {
+    document.documentElement.classList.add("desktop-mode");
+    document.body.classList.add("desktop-mode");
+    desktopApi.setExpanded?.(false);
+  }
   const faceShell = $("face-shell");
   const canvas = $("kiki-canvas");
   const mochiOverlay = $("mochi-overlay");
@@ -425,7 +431,8 @@
 
   function startSleepBlackoutTimer() {
     cancelSleepBlackout();
-    if (currentState !== "sleeping") return;
+    // No PC Desktop ela fica sempre visível e pronta para ouvir "Kiki" — sem apagar a tela!
+    if (desktopApi || currentState !== "sleeping") return;
     sleepBlackoutTimer = setTimeout(() => {
       if (currentState === "sleeping" && sleepBlackout) {
         sleepBlackout.classList.add("active");
@@ -455,6 +462,16 @@
       if (currentState === "standby") {
         hideMochiGif();
         face.setTemporaryExpression("yawn", 5_200);
+        // No PC Desktop, após o bocejo ela fecha os olhinhos (cochilo visual),
+        // mas permanece 100% em standby ouvindo "Kiki" sem exigir toque para acordar!
+        if (desktopApi) {
+          setTimeout(() => {
+            if (currentState === "standby") {
+              hideMochiGif();
+              face.setState("sleeping", "tired");
+            }
+          }, 5_000);
+        }
       }
     }, Math.max(2000, standbyTimeoutMs - 5_000));
   }
@@ -1062,6 +1079,11 @@
   }
 
   function startPassiveWakeWord() {
+    if (desktopApi) {
+      desktopApi.setWakeMode("standby");
+      lblPassive.textContent = 'offline ("Kiki")';
+      return;
+    }
     if (!SpeechRecognitionAPI || passiveActive || currentState !== "standby" || isRecording) {
       return;
     }
@@ -1143,6 +1165,10 @@
   }
 
   function startSpeakingInterruptListener() {
+    if (desktopApi) {
+      desktopApi.setWakeMode("speaking");
+      return;
+    }
     if (!SpeechRecognitionAPI || currentState !== "speaking") return;
     stopPassiveWakeWord();
     passiveActive = true;
@@ -1185,6 +1211,9 @@
     clearTimeout(wakeWordDebounceTimer);
     wakeWordDebounceTimer = null;
     passiveActive = false;
+    if (desktopApi && currentState !== "standby" && currentState !== "speaking") {
+      desktopApi.setWakeMode(currentState);
+    }
     if (passiveRecognition) {
       try {
         passiveRecognition.onend = null;
@@ -1492,10 +1521,13 @@
       }, 30_000);
       sendWs({
         type: "hello",
-        deviceId: "kiki-virtual-body",
+        deviceId: desktopApi ? "kiki-windows-desktop" : "kiki-virtual-body",
         clientType: "simulator",
         protocolVersion: 1,
-        capabilities: { audio: true },
+        capabilities: {
+          audio: true,
+          ...(desktopApi ? { pcControl: true, alwaysStandby: true } : {}),
+        },
       });
     };
 
@@ -1509,7 +1541,18 @@
           face.setState(msg.state, msg.mood);
           updateControlsState();
           updateStatusBadge(msg.state);
-          if (shouldStayAwake && msg.state === "sleeping") {
+          if (desktopApi) {
+            shouldStayAwake = true;
+            cancelSleepBlackout();
+            desktopApi.setWakeMode(msg.state === "sleeping" ? "standby" : msg.state);
+            if (msg.state === "standby") {
+              scheduleSleepCountdown();
+              scheduleIdleRandomGif();
+              startSpotifyPolling();
+            } else if (msg.state === "sleeping") {
+              sendWs({ type: "wake" });
+            }
+          } else if (shouldStayAwake && msg.state === "sleeping") {
             // Se reconectou após queda rápida de rede enquanto estava acordada, re-acorda automaticamente
             sendWs({ type: "wake" });
           } else if (msg.state === "sleeping") {
@@ -1521,6 +1564,10 @@
 
         case "state": {
           currentState = msg.state;
+          // No Desktop, mesmo em soneca visual ("pode descansar"), continua ouvindo "Kiki"!
+          if (desktopApi) {
+            desktopApi.setWakeMode(msg.state === "sleeping" ? "standby" : msg.state);
+          }
           updateStatusBadge(msg.state);
           face.setState(msg.state, msg.mood, msg.activity || null);
           updateControlsState();
@@ -1587,6 +1634,7 @@
 
         case "assistant_text":
           lastAssistantText = msg.text;
+          if (desktopApi) desktopApi.setLastAssistantText(msg.text);
           appendChat("kiki", msg.text);
           showSubtitle(msg.text, 7500);
           if (msg.mood) {
@@ -1640,6 +1688,37 @@
           }
           break;
 
+        case "pc_command":
+          if (desktopApi && typeof desktopApi.executePcCommand === "function") {
+            desktopApi
+              .executePcCommand(msg.command, msg.args || {})
+              .then((res) => {
+                sendWs({
+                  type: "pc_command_result",
+                  requestId: msg.requestId,
+                  ok: Boolean(res?.ok),
+                  ...(res?.data ? { data: res.data } : {}),
+                  ...(res?.error ? { error: res.error } : {}),
+                });
+              })
+              .catch((err) => {
+                sendWs({
+                  type: "pc_command_result",
+                  requestId: msg.requestId,
+                  ok: false,
+                  error: err?.message || "Erro ao executar comando no PC.",
+                });
+              });
+          } else {
+            sendWs({
+              type: "pc_command_result",
+              requestId: msg.requestId,
+              ok: false,
+              error: "Ponte de controle PC não ativa neste cliente.",
+            });
+          }
+          break;
+
         case "error":
           showSubtitle(`Aviso: ${msg.message}`, 4000);
           if (msg.code === "TTS_ERROR" && lastAssistantText) {
@@ -1683,6 +1762,134 @@
     drawer.classList.toggle("open", open);
     btnMenu.classList.toggle("open", open);
     drawer.setAttribute("aria-hidden", String(!open));
+    if (desktopApi) {
+      document.body.classList.toggle("desktop-expanded", open);
+      desktopApi.setExpanded?.(open);
+      setTimeout(() => face.resize(), 180);
+    }
+  }
+
+  // Integração exclusiva do App Desktop Windows (Electron)
+  if (desktopApi) {
+    // Arrasto suave 60 FPS pela alça do topo (ou segurando Alt / botão do meio em qualquer ponto da bolinha!)
+    const dragBar = $("desktop-drag-bar");
+    let winDrag = null;
+
+    async function beginWindowDrag(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const pos = await desktopApi.getWindowPosition();
+      winDrag = {
+        startScreenX: ev.screenX,
+        startScreenY: ev.screenY,
+        winX: pos.x,
+        winY: pos.y,
+        pointerId: ev.pointerId,
+        target: ev.currentTarget,
+      };
+      try {
+        ev.currentTarget.setPointerCapture(ev.pointerId);
+      } catch {}
+    }
+
+    function moveWindowDrag(ev) {
+      if (!winDrag) return;
+      const nx = winDrag.winX + (ev.screenX - winDrag.startScreenX);
+      const ny = winDrag.winY + (ev.screenY - winDrag.startScreenY);
+      desktopApi.setWindowPosition(nx, ny);
+    }
+
+    function endWindowDrag(ev) {
+      if (!winDrag) return;
+      try {
+        winDrag.target.releasePointerCapture(winDrag.pointerId);
+      } catch {}
+      winDrag = null;
+    }
+
+    if (dragBar) {
+      dragBar.addEventListener("pointerdown", beginWindowDrag);
+      dragBar.addEventListener("pointermove", moveWindowDrag);
+      dragBar.addEventListener("pointerup", endWindowDrag);
+      dragBar.addEventListener("pointercancel", endWindowDrag);
+    }
+
+    faceShell.addEventListener(
+      "pointerdown",
+      (ev) => {
+        if (ev.altKey || ev.button === 1) {
+          void beginWindowDrag(ev);
+        }
+      },
+      true,
+    );
+    window.addEventListener("pointermove", moveWindowDrag);
+    window.addEventListener("pointerup", endWindowDrag);
+
+    faceShell.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      desktopApi.openContextMenu?.();
+    });
+
+    desktopApi.onWakeWord?.(() => {
+      if (currentState === "standby" || currentState === "sleeping") {
+        hideMochiGif();
+        face.setState("listening", "curious");
+        sendWs({ type: "wake_word", keyword: "kiki" });
+      }
+    });
+
+    desktopApi.onInterruptWord?.(() => {
+      if (currentState === "speaking") {
+        stopAudioPlayback();
+        sendWs({ type: "interrupt" });
+      }
+    });
+
+    desktopApi.onHotkey?.(async () => {
+      if (currentState === "sleeping") {
+        cancelSleepBlackout();
+        await wakeKikiAction();
+        setTimeout(() => {
+          if (currentState === "standby") {
+            sendWs({ type: "wake_word", keyword: "hotkey" });
+          }
+        }, 300);
+        return;
+      }
+      if (currentState === "standby") {
+        hideMochiGif();
+        sendWs({ type: "wake_word", keyword: "hotkey" });
+        return;
+      }
+      if (currentState === "speaking" || currentState === "thinking") {
+        stopAudioPlayback();
+        sendWs({ type: "interrupt" });
+        return;
+      }
+      if (currentState === "listening") {
+        if (speechDetectedInTurn) stopRecording(false);
+        else {
+          stopRecording(true);
+          sendWs({ type: "listen_stop", reason: "tap_cancel" });
+        }
+      }
+    });
+
+    desktopApi.onToggleDrawer?.((open) => {
+      setDrawerOpen(Boolean(open));
+    });
+
+    desktopApi.onWakeStatus?.((payload) => {
+      if (!payload) return;
+      if (payload.status === "ready") {
+        lblPassive.textContent = 'offline ("Kiki")';
+      } else if (payload.status === "loading") {
+        lblPassive.textContent = "carregando voz offline...";
+      } else if (payload.status === "missing_model") {
+        lblPassive.textContent = "use Alt+K (modelo pendente)";
+      }
+    });
   }
 
   btnMenu.addEventListener("click", (e) => {
