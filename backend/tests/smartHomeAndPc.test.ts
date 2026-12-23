@@ -341,6 +341,16 @@ describe("Controle do PC Windows & Hierarquia de Confirmação de Segurança (Ul
     );
     expect(askAllOff.confirmationRequired).toBe(true);
 
+    // A IA não pode confirmar sozinha na mesma resposta em que pediu
+    const selfConfirmed = JSON.parse(
+      await confirmTool.execute({ approve: true }, ctx),
+    );
+    expect(selfConfirmed.executed).toBe(false);
+    expect((await home.listDevices()).some((d) => d.isOn)).toBe(true);
+
+    // Só depois de uma nova fala do usuário a confirmação vale
+    confirmation.beginTurn();
+
     const confirmed = JSON.parse(
       await confirmTool.execute({ approve: true }, ctx),
     );

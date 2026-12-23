@@ -141,6 +141,9 @@ export class BrainService {
     userText: string,
     runtime: RespondRuntimeOptions = {},
   ): Promise<BrainTurnResult> {
+    // Uma nova fala do usuário libera a confirmação de ações pedidas em falas anteriores
+    runtime.confirmation?.beginTurn();
+
     // 1. Verifica comando explícito de limpeza de memória ("kiki apagar / esquecer isso / nova conversa")
     if (isClearMemoryCommand(userText)) {
       this.memory.clear();

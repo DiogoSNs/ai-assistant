@@ -5,6 +5,8 @@
 export interface PendingConfirmation {
   description: string;
   expiresAt: number;
+  /** Só vira `true` quando o usuário fala de novo depois do pedido. */
+  armed: boolean;
   execute: () => Promise<string>;
 }
 
@@ -16,6 +18,8 @@ const DEFAULT_CONFIRMATION_TTL_MS = 30_000;
  *
  * A ação NUNCA executa na primeira chamada: fica retida por até 30 segundos
  * aguardando confirmação verbal explícita do Didi ("sim", "confirmo", "pode fazer").
+ * A confirmação só vale em uma fala POSTERIOR ao pedido: a IA não consegue pedir e
+ * confirmar sozinha dentro da mesma resposta.
  */
 export class ConfirmationManager {
   private pending: PendingConfirmation | null = null;
@@ -23,6 +27,11 @@ export class ConfirmationManager {
 
   constructor(ttlMs: number = DEFAULT_CONFIRMATION_TTL_MS) {
     this.ttlMs = ttlMs;
+  }
+
+  /** Marca o início de uma nova fala do usuário, liberando a confirmação do pedido anterior. */
+  public beginTurn(): void {
+    if (this.pending) this.pending.armed = true;
   }
 
   /** Registra uma ação crítica pendente de aprovação do usuário. */
@@ -38,6 +47,7 @@ export class ConfirmationManager {
     this.pending = {
       description,
       expiresAt: Date.now() + this.ttlMs,
+      armed: false,
       execute,
     };
     const seconds = Math.round(this.ttlMs / 1000);
@@ -79,6 +89,12 @@ export class ConfirmationManager {
     }
 
     const current = this.pending!;
+    if (!current.armed) {
+      return {
+        executed: false,
+        message: `A ação "${current.description}" ainda não foi confirmada. Pergunte ao Didi e espere a resposta dele antes de confirmar.`,
+      };
+    }
     this.pending = null;
     const result = await current.execute();
     return {
