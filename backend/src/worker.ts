@@ -41,20 +41,7 @@ import {
 } from "./security/pinRateLimiter.js";
 import { ReminderService } from "./session/reminders.js";
 import { AssistantSession } from "./session/sessionManager.js";
-import { dateTimeTool } from "./tools/dateTimeTool.js";
-import { createGoogleCalendarTools } from "./tools/google/calendarTools.js";
-import { createGmailReadTool } from "./tools/google/gmailTools.js";
-import { createGoogleTasksTools } from "./tools/google/tasksTools.js";
-import { createLongTermMemoryTools } from "./tools/memoryTools.js";
-import { ToolRegistry } from "./tools/registry.js";
-import { createPcControlTool } from "./tools/pcTools.js";
-import { createSelfConfigTools } from "./tools/selfConfigTools.js";
-import { createSmartHomeTools } from "./tools/smartHomeTools.js";
-import { createSpotifyTools } from "./tools/spotify/spotifyTools.js";
-import { timerTool } from "./tools/timerTool.js";
-import { assistantVolumeTool } from "./tools/volumeTool.js";
-import { weatherTool } from "./tools/weatherTool.js";
-import { createWebSearchTool } from "./tools/webSearchTool.js";
+import { createToolCatalog } from "./tools/catalog.js";
 import { GoogleCloudTtsProvider } from "./voice/googleCloudTtsProvider.js";
 import { GroqSttProvider } from "./voice/groqSttProvider.js";
 import { DEFAULT_KIKI_VOICE, type STTProvider, type TTSProvider } from "./voice/types.js";
@@ -241,46 +228,16 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       : baseHome;
 
     // 4. Catálogo completo de ferramentas da Kiki
-    const tools = new ToolRegistry();
-    tools.register(dateTimeTool);
-    tools.register(weatherTool);
-    tools.register(
-      createWebSearchTool({
-        tavilyApiKey: env.TAVILY_API_KEY?.trim(),
-        geminiApiKey: env.GEMINI_API_KEY?.trim(),
-        geminiModel: env.GEMINI_MODEL?.trim(),
-      }),
-    );
-    tools.register(timerTool);
-    tools.register(assistantVolumeTool);
-    for (const memTool of createLongTermMemoryTools(new SqliteNoteStore(this.kv))) {
-      tools.register(memTool);
-    }
-    const [listEvents, createEvent] = createGoogleCalendarTools(googleAuth);
-    const gmailRead = createGmailReadTool(googleAuth);
-    const [listTasks, createTask] = createGoogleTasksTools(googleAuth);
-    tools.register(listEvents);
-    tools.register(createEvent);
-    tools.register(gmailRead);
-    tools.register(listTasks);
-    tools.register(createTask);
-    for (const spTool of createSpotifyTools(spotifyAuth)) {
-      tools.register(spTool);
-    }
-    for (const shTool of createSmartHomeTools(smartHome)) {
-      tools.register(shTool);
-    }
-    tools.register(createPcControlTool(this.pcBridge));
-    for (const selfTool of createSelfConfigTools({
-      hasTavilySearch: Boolean(env.TAVILY_API_KEY?.trim()),
-      hasGeminiSearch: Boolean(env.GEMINI_API_KEY?.trim()),
+    const tools = createToolCatalog({
+      tavilyApiKey: env.TAVILY_API_KEY,
+      geminiApiKey: env.GEMINI_API_KEY,
+      geminiModel: env.GEMINI_MODEL,
+      noteStore: new SqliteNoteStore(this.kv),
       googleAuth,
       spotifyAuth,
       smartHome,
       pcControl: this.pcBridge,
-    })) {
-      tools.register(selfTool);
-    }
+    });
 
     const createBrain = () =>
       new BrainService({

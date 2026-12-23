@@ -23,20 +23,8 @@ import {
   type SmartHomeProvider,
 } from "../integrations/smartHome.js";
 import { SpotifyAuthManager } from "../integrations/spotifyAuth.js";
-import { dateTimeTool } from "../tools/dateTimeTool.js";
-import { createGoogleCalendarTools } from "../tools/google/calendarTools.js";
-import { createGmailReadTool } from "../tools/google/gmailTools.js";
-import { createGoogleTasksTools } from "../tools/google/tasksTools.js";
-import { createLongTermMemoryTools } from "../tools/memoryTools.js";
-import { createPcControlTool } from "../tools/pcTools.js";
-import { ToolRegistry } from "../tools/registry.js";
-import { createSelfConfigTools } from "../tools/selfConfigTools.js";
-import { createSmartHomeTools } from "../tools/smartHomeTools.js";
-import { createSpotifyTools } from "../tools/spotify/spotifyTools.js";
-import { timerTool } from "../tools/timerTool.js";
-import { assistantVolumeTool } from "../tools/volumeTool.js";
-import { weatherTool } from "../tools/weatherTool.js";
-import { createWebSearchTool } from "../tools/webSearchTool.js";
+import { createToolCatalog } from "../tools/catalog.js";
+import type { ToolRegistry } from "../tools/registry.js";
 import { GeminiTtsProvider } from "../voice/geminiTtsProvider.js";
 import {
   FileTtsUsageStore,
@@ -262,62 +250,15 @@ export function createToolsFromEnv(
   tools: ToolRegistry;
   activeTools: string[];
 } {
-  const tools = new ToolRegistry();
-  tools.register(dateTimeTool);
-  tools.register(weatherTool);
-  tools.register(
-    createWebSearchTool({
-      tavilyApiKey: env.TAVILY_API_KEY,
-      geminiApiKey: env.GEMINI_API_KEY,
-      geminiModel: env.GEMINI_MODEL,
-    }),
-  );
-  tools.register(timerTool);
-  tools.register(assistantVolumeTool);
-
-  // Memória de longo prazo local ("Kiki, lembra que...")
-  for (const memTool of createLongTermMemoryTools()) {
-    tools.register(memTool);
-  }
-
-  if (googleAuth) {
-    const [listEvents, createEvent] = createGoogleCalendarTools(googleAuth);
-    const gmailRead = createGmailReadTool(googleAuth);
-    const [listTasks, createTask] = createGoogleTasksTools(googleAuth);
-    tools.register(listEvents);
-    tools.register(createEvent);
-    tools.register(gmailRead);
-    tools.register(listTasks);
-    tools.register(createTask);
-  }
-
-  if (spotifyAuth) {
-    for (const spTool of createSpotifyTools(spotifyAuth)) {
-      tools.register(spTool);
-    }
-  }
-
-  if (smartHome) {
-    for (const shTool of createSmartHomeTools(smartHome)) {
-      tools.register(shTool);
-    }
-  }
-
-  if (pcControl) {
-    tools.register(createPcControlTool(pcControl));
-  }
-
-  // Auto-conhecimento dinâmico e autoconfiguração da Kiki por voz
-  for (const selfTool of createSelfConfigTools({
-    hasTavilySearch: Boolean(env.TAVILY_API_KEY?.trim()),
-    hasGeminiSearch: Boolean(env.GEMINI_API_KEY?.trim()),
+  const tools = createToolCatalog({
+    tavilyApiKey: env.TAVILY_API_KEY,
+    geminiApiKey: env.GEMINI_API_KEY,
+    geminiModel: env.GEMINI_MODEL,
     googleAuth,
     spotifyAuth,
     smartHome,
     pcControl,
-  })) {
-    tools.register(selfTool);
-  }
+  });
 
   return {
     tools,
