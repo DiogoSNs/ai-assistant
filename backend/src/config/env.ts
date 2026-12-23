@@ -63,6 +63,18 @@ export function loadLocalEnv(
   }
 }
 
+/** Lê um número positivo do ambiente; vazio ou inválido vira `undefined` (usa o padrão seguro). */
+export function readPositiveNumber(
+  value: string | undefined,
+  name: string,
+): number | undefined {
+  if (!value?.trim()) return undefined;
+  const parsed = Number(value);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  console.warn(`[config] ${name}="${value}" não é um número válido; usando o padrão.`);
+  return undefined;
+}
+
 /**
  * Carrega o perfil fixo do usuário a partir de `data/profile.json`.
  * Caso o arquivo não exista ou falhe na validação, retorna o perfil padrão seguro.
@@ -94,7 +106,8 @@ export function createRouterFromEnv(env: NodeJS.ProcessEnv = process.env): {
   router: LLMRouter;
   activeProviders: string[];
 } {
-  const timeoutMs = Number(env.LLM_TIMEOUT_MS ?? 10_000);
+  const timeoutMs =
+    readPositiveNumber(env.LLM_TIMEOUT_MS, "LLM_TIMEOUT_MS") ?? 10_000;
   const primary = (env.LLM_PRIMARY_PROVIDER ?? "groq").toLowerCase();
 
   const groqKey = env.GROQ_API_KEY?.trim();
@@ -160,9 +173,10 @@ export function createVoiceProvidersFromEnv(
   if (cloudTtsKey) {
     tts = new GoogleCloudTtsProvider({
       apiKey: cloudTtsKey,
-      maxMonthlyChars: env.TTS_MAX_MONTHLY_CHARS
-        ? Number(env.TTS_MAX_MONTHLY_CHARS)
-        : undefined,
+      maxMonthlyChars: readPositiveNumber(
+        env.TTS_MAX_MONTHLY_CHARS,
+        "TTS_MAX_MONTHLY_CHARS",
+      ),
       usageStore: new FileTtsUsageStore(),
     });
   } else if (geminiKey) {

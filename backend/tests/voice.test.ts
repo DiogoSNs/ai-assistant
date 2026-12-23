@@ -3,6 +3,7 @@ import {
   PROTOCOL_VERSION,
   type ServerMessage,
 } from "../src/protocol/messages.js";
+import { readPositiveNumber } from "../src/config/env.js";
 import { AssistantSession } from "../src/session/sessionManager.js";
 import {
   GoogleCloudTtsProvider,
@@ -296,6 +297,15 @@ describe("GoogleCloudTtsProvider (Chirp 3: HD, sanitização de fala e trava men
     expect(sanitizeTextForSpeech("Oi, eu sou a Kiki!")).toBe(
       "Oi, eu sou a Ki-ki!",
     );
+  });
+
+  it("mantém a trava de custo quando o limite no .env está inválido", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const bad of ["850 mil", "-1", "0", "", undefined]) {
+      expect(readPositiveNumber(bad, "TTS_MAX_MONTHLY_CHARS")).toBeUndefined();
+    }
+    expect(readPositiveNumber("500000", "TTS_MAX_MONTHLY_CHARS")).toBe(500_000);
+    vi.restoreAllMocks();
   });
 
   it("bloqueia chamadas antes de ultrapassar a trava mensal configurada", async () => {

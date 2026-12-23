@@ -15,6 +15,7 @@ import {
   createVoiceProvidersFromEnv,
   loadLocalEnv,
   loadUserProfile,
+  readPositiveNumber,
 } from "./config/env.js";
 import { FileMochiGifStore } from "./integrations/mochiGifs.js";
 import { FileReminderStore, ReminderService } from "./session/reminders.js";
@@ -67,8 +68,14 @@ const mochiGifs = new FileMochiGifStore();
 const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 
+const voiceTimeoutMs = readPositiveNumber(
+  process.env.VOICE_TIMEOUT_MS,
+  "VOICE_TIMEOUT_MS",
+);
+
 registerRoutes(app, {
   upgradeWebSocket,
+  sessionConfig: voiceTimeoutMs ? { voiceTimeoutMs } : undefined,
   accessPin,
   createBrain: () => new BrainService({ router, profile, tools }),
   stt,
