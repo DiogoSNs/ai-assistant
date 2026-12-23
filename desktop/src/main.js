@@ -585,6 +585,8 @@ async function createWakeWorkerWindow() {
       if (wakeWorkerWindow && !wakeWorkerWindow.isDestroyed()) wakeWorkerWindow.loadURL(wakeUrl);
     }, 3000 * wakeRestarts);
   });
+  // A Kiki pode ter pedido a escuta antes desta janela carregar; sem reenviar, ela nunca começaria
+  wakeWorkerWindow.webContents.on("did-finish-load", syncWakeWorkerMode);
   wakeWorkerWindow.loadURL(wakeUrl);
 }
 
