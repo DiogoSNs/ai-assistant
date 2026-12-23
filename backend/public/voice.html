@@ -3,138 +3,156 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kiki — Voice Studio (Etapa 2)</title>
+  <meta name="theme-color" content="#000000" />
+  <title>Kiki • Central</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <style>
     :root {
       color-scheme: dark;
-      --bg: #090b10;
-      --surface: #111520;
-      --surface-2: #161b29;
-      --border: #232a3b;
-      --border-strong: #323c54;
-      --text: #eef2ff;
-      --muted: #8b96b0;
-      --accent: #7c6bff;
-      --accent-soft: rgba(124, 107, 255, 0.16);
-      --green: #22c55e;
-      --green-soft: rgba(34, 197, 94, 0.14);
-      --blue: #38bdf8;
-      --blue-soft: rgba(56, 189, 248, 0.14);
-      --amber: #f59e0b;
-      --amber-soft: rgba(245, 158, 11, 0.15);
-      --red: #f43f5e;
-      --red-soft: rgba(244, 63, 94, 0.15);
+      --bg: #000000;
+      --surface: rgba(255, 255, 255, 0.038);
+      --surface-2: rgba(255, 255, 255, 0.065);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f4f4f5;
+      --muted: #8b92a2;
+      --accent: #ffffff;
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.14);
+      --blue: #60a5fa;
+      --blue-soft: rgba(96, 165, 250, 0.14);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.14);
+      --red: #fb7185;
+      --red-soft: rgba(251, 113, 133, 0.14);
     }
 
     * { box-sizing: border-box; }
+    *::-webkit-scrollbar { width: 5px; height: 5px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 999px; }
+    *::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
 
     body {
       margin: 0;
       min-height: 100vh;
-      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
       background:
-        radial-gradient(900px 480px at 15% -10%, rgba(124, 107, 255, 0.14), transparent 60%),
-        radial-gradient(700px 420px at 90% 0%, rgba(56, 189, 248, 0.08), transparent 55%),
+        radial-gradient(900px 420px at 50% -15%, rgba(255, 255, 255, 0.05), transparent 65%),
         var(--bg);
       color: var(--text);
-      padding: 24px;
+      padding: 20px;
+      -webkit-font-smoothing: antialiased;
     }
 
     .shell {
-      max-width: 1120px;
+      max-width: 1100px;
       margin: 0 auto;
       display: grid;
-      gap: 18px;
+      gap: 16px;
     }
 
-    /* Header */
+    /* Topbar minimalista */
     .topbar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 16px 20px;
-      background: rgba(17, 21, 32, 0.85);
-      backdrop-filter: blur(10px);
+      padding: 14px 18px;
+      background: rgba(14, 15, 20, 0.84);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 18px;
     }
+
     .brand {
       display: flex;
       align-items: center;
       gap: 12px;
     }
-    .brand-badge {
-      width: 38px;
-      height: 38px;
-      border-radius: 11px;
-      background: linear-gradient(135deg, #7c6bff, #38bdf8);
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      font-size: 1rem;
-      color: #fff;
-      box-shadow: 0 6px 20px rgba(124, 107, 255, 0.35);
+
+    .back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 600;
+      transition: background 0.15s ease, border-color 0.15s ease;
     }
+
+    .back-btn:hover {
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+    }
+
     .brand h1 {
       margin: 0;
-      font-size: 1.05rem;
+      font-size: 16px;
       font-weight: 700;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.02em;
     }
+
     .brand p {
       margin: 2px 0 0;
-      font-size: 0.8rem;
+      font-size: 12px;
       color: var(--muted);
     }
 
     .status-bar {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
     }
+
     .pill {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
-      padding: 6px 12px;
+      gap: 6px;
+      padding: 5px 11px;
       border-radius: 999px;
-      font-size: 0.8rem;
-      background: var(--surface-2);
+      font-size: 11.5px;
+      background: var(--surface);
       border: 1px solid var(--border);
       color: var(--muted);
     }
+
     .pill strong { color: var(--text); font-weight: 600; }
 
     .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
       background: var(--muted);
     }
-    .state-sleeping { border-color: var(--border); }
-    .state-standby { border-color: rgba(56, 189, 248, 0.4); background: var(--blue-soft); }
-    .state-standby .dot { background: var(--blue); }
-    .state-listening { border-color: rgba(34, 197, 94, 0.45); background: var(--green-soft); }
-    .state-listening .dot { background: var(--green); animation: pulse 1.2s infinite; }
-    .state-thinking { border-color: rgba(245, 158, 11, 0.45); background: var(--amber-soft); }
+    .state-standby { border-color: rgba(52, 211, 153, 0.35); background: var(--green-soft); }
+    .state-standby .dot { background: var(--green); }
+    .state-listening { border-color: rgba(96, 165, 250, 0.45); background: var(--blue-soft); }
+    .state-listening .dot { background: var(--blue); animation: pulse 1.2s infinite; }
+    .state-thinking { border-color: rgba(251, 191, 36, 0.45); background: var(--amber-soft); }
     .state-thinking .dot { background: var(--amber); animation: pulse 0.9s infinite; }
-    .state-speaking { border-color: rgba(124, 107, 255, 0.5); background: var(--accent-soft); }
-    .state-speaking .dot { background: var(--accent); animation: pulse 1s infinite; }
-    .state-error { border-color: rgba(244, 63, 94, 0.5); background: var(--red-soft); }
+    .state-speaking { border-color: rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.08); }
+    .state-speaking .dot { background: #ffffff; animation: pulse 1s infinite; }
+    .state-error { border-color: rgba(251, 113, 133, 0.45); background: var(--red-soft); }
     .state-error .dot { background: var(--red); }
 
     @keyframes pulse {
       0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.45); opacity: 0.55; }
+      50% { transform: scale(1.45); opacity: 0.5; }
     }
 
     /* Main Grid */
     .grid {
       display: grid;
-      grid-template-columns: 1.05fr 1fr;
-      gap: 18px;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 16px;
       align-items: start;
     }
     @media (max-width: 900px) {
@@ -143,15 +161,24 @@
 
     .col {
       display: grid;
-      gap: 18px;
+      gap: 16px;
+    }
+
+    .sticky-card {
+      position: sticky;
+      top: 20px;
+    }
+    @media (max-width: 900px) {
+      .sticky-card { position: static; }
     }
 
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px 20px;
+      border-radius: 18px;
+      padding: 18px;
     }
+
     .card-header {
       display: flex;
       align-items: center;
@@ -159,76 +186,129 @@
       gap: 10px;
       margin-bottom: 14px;
     }
+
     .card-title {
       margin: 0;
-      font-size: 0.92rem;
+      font-size: 14px;
       font-weight: 700;
-      letter-spacing: 0.01em;
+      letter-spacing: -0.01em;
     }
+
     .card-sub {
-      font-size: 0.78rem;
+      font-size: 11.5px;
       color: var(--muted);
+    }
+
+    .conn-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+    }
+
+    .conn-pill::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: currentColor;
+    }
+
+    .conn-pill.ok {
+      color: #6ee7b7;
+      background: var(--green-soft);
+      border-color: rgba(52, 211, 153, 0.34);
+    }
+
+    .conn-pill.ok::before {
+      background: var(--green);
+      box-shadow: 0 0 7px rgba(52, 211, 153, 0.7);
+    }
+
+    .conn-pill.warn {
+      color: #fcd34d;
+      background: var(--amber-soft);
+      border-color: rgba(251, 191, 36, 0.34);
+    }
+
+    .conn-pill.info {
+      color: #93c5fd;
+      background: var(--blue-soft);
+      border-color: rgba(96, 165, 250, 0.3);
+    }
+
+    button.connected-btn {
+      background: rgba(52, 211, 153, 0.12);
+      border-color: rgba(52, 211, 153, 0.34);
+      color: #6ee7b7;
+    }
+    button.connected-btn:hover:not(:disabled) {
+      background: rgba(52, 211, 153, 0.2);
     }
 
     /* Buttons */
     .btn-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
+      gap: 8px;
     }
     .btn-full { grid-column: 1 / -1; }
 
     button {
-      border: 1px solid var(--border-strong);
+      border: 1px solid var(--border);
       background: var(--surface-2);
       color: var(--text);
-      padding: 11px 14px;
-      border-radius: 11px;
-      font-size: 0.88rem;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 13px;
       font-weight: 600;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
-      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
     }
     button:hover:not(:disabled) {
-      background: #1e2538;
-      border-color: #465374;
+      background: rgba(255, 255, 255, 0.12);
+      border-color: var(--border-strong);
     }
     button:active:not(:disabled) { transform: scale(0.985); }
-    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    button:disabled { opacity: 0.34; cursor: not-allowed; }
 
     button.primary {
-      background: linear-gradient(135deg, #7c6bff, #6250f0);
-      border-color: transparent;
-      color: #fff;
-      box-shadow: 0 4px 16px rgba(124, 107, 255, 0.28);
+      background: #ffffff;
+      border-color: #ffffff;
+      color: #09090b;
     }
-    button.primary:hover:not(:disabled) {
-      background: linear-gradient(135deg, #8b7bff, #705ef5);
-    }
+    button.primary:hover:not(:disabled) { background: #e4e4e7; }
+
     button.success {
-      background: rgba(34, 197, 94, 0.15);
-      border-color: rgba(34, 197, 94, 0.4);
-      color: #86efac;
+      background: var(--green-soft);
+      border-color: rgba(52, 211, 153, 0.36);
+      color: #6ee7b7;
     }
-    button.success:hover:not(:disabled) { background: rgba(34, 197, 94, 0.24); }
+    button.success:hover:not(:disabled) { background: rgba(52, 211, 153, 0.22); }
 
     button.danger {
-      background: rgba(244, 63, 94, 0.14);
-      border-color: rgba(244, 63, 94, 0.4);
+      background: var(--red-soft);
+      border-color: rgba(251, 113, 133, 0.36);
       color: #fda4af;
     }
-    button.danger:hover:not(:disabled) { background: rgba(244, 63, 94, 0.24); }
+    button.danger:hover:not(:disabled) { background: rgba(251, 113, 133, 0.22); }
 
     /* Audio Meter & Follow-up Bar */
     .meter-box {
-      margin-top: 14px;
+      margin-top: 12px;
       padding: 12px 14px;
-      border-radius: 12px;
-      background: #0c0f17;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.42);
       border: 1px solid var(--border);
       display: grid;
       gap: 8px;
@@ -236,72 +316,53 @@
     .meter-top {
       display: flex;
       justify-content: space-between;
-      font-size: 0.78rem;
+      font-size: 11.5px;
       color: var(--muted);
     }
     .bar-track {
-      height: 8px;
+      height: 6px;
       border-radius: 999px;
-      background: #181e2c;
+      background: rgba(255, 255, 255, 0.08);
       overflow: hidden;
     }
     .bar-fill {
       height: 100%;
       width: 0%;
-      background: linear-gradient(90deg, var(--green), var(--blue), var(--accent));
+      background: linear-gradient(90deg, var(--green), var(--blue), #ffffff);
       transition: width 0.06s linear;
     }
-    .followup-wrap {
-      display: none;
-      margin-top: 4px;
-    }
+    .followup-wrap { display: none; margin-top: 4px; }
     .followup-wrap.active { display: grid; gap: 6px; }
     .followup-fill {
       height: 100%;
       width: 100%;
-      background: linear-gradient(90deg, var(--accent), var(--green));
+      background: linear-gradient(90deg, #ffffff, var(--green));
       transform-origin: left;
     }
 
     /* Form Fields */
-    .field {
-      display: grid;
-      gap: 6px;
-      margin-bottom: 12px;
-    }
-    .field label {
-      font-size: 0.78rem;
-      font-weight: 600;
-      color: var(--muted);
-    }
-    .field-row {
-      display: grid;
-      grid-template-columns: 1.5fr 1fr;
-      gap: 10px;
-    }
-    @media (max-width: 560px) {
-      .field-row { grid-template-columns: 1fr; }
-    }
+    .field { display: grid; gap: 6px; margin-bottom: 12px; }
+    .field label { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+    .field-row { display: grid; grid-template-columns: 1.5fr 1fr; gap: 10px; }
+    @media (max-width: 560px) { .field-row { grid-template-columns: 1fr; } }
+
     select, input[type="text"], textarea {
       width: 100%;
-      background: #0c0f17;
+      background: rgba(0, 0, 0, 0.48);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 12px;
       padding: 10px 12px;
       font-family: inherit;
-      font-size: 0.88rem;
+      font-size: 13px;
       outline: none;
-      transition: border-color 0.15s;
+      transition: border-color 0.15s ease;
     }
     select:focus, input[type="text"]:focus, textarea:focus {
-      border-color: var(--accent);
+      border-color: rgba(255, 255, 255, 0.35);
     }
-    textarea {
-      resize: vertical;
-      min-height: 68px;
-      line-height: 1.45;
-    }
+    textarea { resize: vertical; min-height: 66px; line-height: 1.45; }
+
     .preview-footer {
       display: flex;
       align-items: center;
@@ -309,15 +370,12 @@
       gap: 10px;
       flex-wrap: wrap;
     }
-    .preview-meta {
-      font-size: 0.78rem;
-      color: var(--muted);
-    }
+    .preview-meta { font-size: 11.5px; color: var(--muted); }
 
     /* Chat & Tabs */
     .tabs {
       display: inline-flex;
-      background: #0c0f17;
+      background: rgba(0, 0, 0, 0.45);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 3px;
@@ -329,15 +387,15 @@
       background: transparent;
       color: var(--muted);
       border-radius: 7px;
-      font-size: 0.8rem;
+      font-size: 12px;
     }
     .tab-btn.active {
-      background: var(--surface-2);
-      color: var(--text);
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
     }
 
     .feed {
-      height: 430px;
+      height: 460px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
@@ -348,31 +406,33 @@
       margin: auto;
       text-align: center;
       color: var(--muted);
-      font-size: 0.85rem;
+      font-size: 13px;
       max-width: 280px;
       line-height: 1.5;
     }
     .msg {
-      max-width: 88%;
+      max-width: 86%;
       padding: 10px 14px;
-      border-radius: 14px;
-      font-size: 0.9rem;
+      border-radius: 16px;
+      font-size: 13.5px;
       line-height: 1.45;
     }
     .msg-didi {
       align-self: flex-end;
-      background: rgba(124, 107, 255, 0.2);
-      border: 1px solid rgba(124, 107, 255, 0.35);
+      background: #ffffff;
+      color: #09090b;
       border-bottom-right-radius: 4px;
+      font-weight: 500;
     }
+    .msg-didi .msg-meta { color: #52525b; }
     .msg-kiki {
       align-self: flex-start;
-      background: var(--surface-2);
-      border: 1px solid var(--border-strong);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
       border-bottom-left-radius: 4px;
     }
     .msg-meta {
-      font-size: 0.72rem;
+      font-size: 11px;
       color: var(--muted);
       margin-bottom: 4px;
       display: flex;
@@ -381,14 +441,14 @@
     }
 
     .log-list {
-      height: 430px;
+      height: 460px;
       overflow-y: auto;
-      background: #0a0d14;
+      background: rgba(0, 0, 0, 0.55);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: 14px;
       padding: 12px;
       font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-      font-size: 0.78rem;
+      font-size: 12px;
       line-height: 1.55;
       display: none;
       flex-direction: column;
@@ -396,8 +456,8 @@
     }
     .log-list.visible { display: flex; }
     .log-sys { color: var(--muted); }
-    .log-ok { color: #86efac; }
-    .log-kiki { color: #c4b5fd; }
+    .log-ok { color: #6ee7b7; }
+    .log-kiki { color: #e4e4e7; }
     .log-err { color: #fda4af; }
 
     .chat-input-row {
@@ -405,9 +465,22 @@
       display: flex;
       gap: 8px;
     }
+    .chat-input-row input {
+      border-radius: 999px;
+      padding: 10px 16px;
+    }
+    .chat-input-row button {
+      border-radius: 999px;
+      padding: 10px 18px;
+      background: #ffffff;
+      color: #09090b;
+      border-color: #ffffff;
+    }
+    .chat-input-row button:hover { background: #e4e4e7; }
+
     .hint {
-      margin: 12px 0 0;
-      font-size: 0.78rem;
+      margin: 10px 0 0;
+      font-size: 12px;
       color: var(--muted);
       line-height: 1.5;
     }
@@ -418,59 +491,64 @@
     <!-- Topbar -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-badge">K</div>
+        <a href="/" class="back-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+          Kiki
+        </a>
         <div>
-          <h1>Kiki — Voice Studio</h1>
-          <p>Etapa 2 • Pipeline de Voz Local (Whisper STT + Chirp 3: HD TTS)</p>
+          <h1>Central & Diagnóstico</h1>
+          <p>Voz, contas conectadas, casa inteligente e log em tempo real</p>
         </div>
       </div>
 
       <div class="status-bar">
         <span id="pill-state" class="pill state-sleeping">
           <span class="dot"></span>
-          Estado: <strong id="lbl-state">conectando...</strong>
+          <strong id="lbl-state">conectando...</strong>
         </span>
         <span class="pill">Humor: <strong id="lbl-mood">neutral</strong></span>
         <span class="pill">Modo: <strong id="lbl-mode">playful</strong></span>
         <span class="pill">Atividade: <strong id="lbl-activity">—</strong></span>
-        <span class="pill">Standby: <strong id="lbl-passive">desligado</strong></span>
+        <span class="pill">Escuta: <strong id="lbl-passive">desligado</strong></span>
       </div>
     </header>
 
     <div class="grid">
-      <!-- Coluna Esquerda: Controles de Voz + Estúdio de Vozes -->
+      <!-- Coluna Esquerda: Controles, Vozes e Integrações -->
       <div class="col">
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">Controle da Sessão</h2>
+            <h2 class="card-title">Sessão & Microfone</h2>
             <span id="lbl-session" class="card-sub">desconectado</span>
           </div>
 
           <div class="btn-grid">
-            <button id="btn-wake" class="primary btn-full">Acordar Kiki (Toque)</button>
-            <button id="btn-debug-listen" class="success" disabled>Falar agora (Debug)</button>
-            <button id="btn-stop-rec" disabled>Enviar fala agora</button>
-            <button id="btn-interrupt" class="danger" disabled>Interromper (Espaço)</button>
+            <button id="btn-wake" class="primary btn-full">Acordar Kiki</button>
+            <button id="btn-debug-listen" class="success" disabled>Falar agora</button>
+            <button id="btn-stop-rec" disabled>Enviar fala</button>
+            <button id="btn-interrupt" class="danger" disabled>Interromper</button>
             <button id="btn-sleep" disabled>Dormir</button>
-            <button id="btn-location" class="btn-full" type="button">Usar minha localização atual (Clima)</button>
+            <button id="btn-location" class="btn-full" type="button">Ativar localização por GPS (Clima)</button>
           </div>
 
           <div class="meter-box">
             <div class="meter-top">
-              <span>Nível do Microfone</span>
+              <span>Nível do microfone</span>
               <span id="lbl-rec">mic desligado</span>
             </div>
             <div class="bar-track">
               <div id="meter-fill" class="bar-fill"></div>
             </div>
             <div class="meter-top" style="margin-top:2px;">
-              <span>Escuta passiva (standby)</span>
+              <span>Escuta em standby</span>
               <span id="lbl-passive-heard" style="color:var(--blue);">—</span>
             </div>
 
             <div id="followup-wrap" class="followup-wrap">
               <div class="meter-top">
-                <span style="color:#86efac;">Janela de continuação ativa (fale sem dizer "Kiki")</span>
+                <span style="color:#6ee7b7;">Janela de continuação (fale sem dizer "Kiki")</span>
                 <span id="lbl-followup-sec">5.0s</span>
               </div>
               <div class="bar-track">
@@ -480,81 +558,80 @@
           </div>
 
           <p class="hint">
-            Em <strong>standby</strong>, fale <strong>"Kiki"</strong> (ou <strong>"Kiki, tudo bem?"</strong>).
-            Após ela responder, a janela de <strong>5s</strong> abre automaticamente. Para encerrar, diga <strong>"pode descansar"</strong>.
+            Em <strong>standby</strong>, chame por <strong>"Kiki"</strong>. Para descansar, diga <strong>"pode descansar"</strong>.
           </p>
         </section>
 
-        <!-- Estúdio de Teste de Vozes -->
+        <!-- Laboratório de Vozes -->
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">Estúdio de Vozes (TTS)</h2>
-            <span class="card-sub">Google Cloud Chirp 3: HD (1M chars/mês grátis)</span>
+            <h2 class="card-title">Vozes da Kiki</h2>
+            <span class="card-sub">Chirp 3: HD</span>
           </div>
 
           <div class="field-row">
             <div class="field">
-              <label for="voice-select">Voz feminina (pt-BR)</label>
+              <label for="voice-select">Voz (pt-BR)</label>
               <select id="voice-select"></select>
             </div>
             <div class="field">
-              <label for="preview-mode">Modo no teste</label>
+              <label for="preview-mode">Estilo no teste</label>
               <select id="preview-mode">
                 <option value="playful">Descontraída</option>
                 <option value="serious">Séria</option>
                 <option value="creative">Criativa</option>
-                <option value="focus">Foco (Ágil)</option>
+                <option value="focus">Foco</option>
                 <option value="chill">Tranquila</option>
               </select>
             </div>
           </div>
 
           <div class="field">
-            <label for="preview-text">O que a voz deve falar no teste</label>
-            <textarea id="preview-text" maxlength="300" placeholder="Digite qualquer frase para ouvir a Kiki falando...">Opa, Didi! Olha só... finalmente ganhei voz de verdade! E aí, o que você achou desse meu jeito de falar? Vamos codar alguma coisa legal hoje ou prefere só trocar uma ideia?</textarea>
+            <label for="preview-text">Frase de teste</label>
+            <textarea id="preview-text" maxlength="300" placeholder="Digite uma frase para testar a voz...">Opa! Tudo bem? Essa é a minha voz configurada na nuvem. O que você achou?</textarea>
           </div>
 
           <div class="preview-footer">
-            <span id="preview-meta" class="preview-meta">Escolha uma voz e clique em testar.</span>
-            <button id="btn-preview-voice" class="primary">Testar voz</button>
+            <span id="preview-meta" class="preview-meta">Escolha uma voz e teste.</span>
+            <button id="btn-preview-voice" class="primary">Ouvir voz</button>
           </div>
         </section>
 
-        <!-- Contas Google (Bloco 3B: Agenda, Gmail somente leitura e Tasks) -->
+        <!-- Contas Google -->
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">Contas Google (Bloco 3B)</h2>
-            <span id="lbl-google-status" class="card-sub">verificando...</span>
+            <h2 class="card-title">Contas Google</h2>
+            <span id="lbl-google-status" class="conn-pill">Verificando</span>
           </div>
           <div class="btn-grid">
             <button id="btn-google-pessoal" type="button">Conectar Pessoal</button>
             <button id="btn-google-faculdade" type="button">Conectar Faculdade</button>
           </div>
-          <p id="lbl-google-accounts" class="hint" style="margin-top:10px;">
-            Agenda (ler/criar), Google Tasks (ler/criar) e Gmail (somente leitura).
+          <p id="lbl-google-accounts" class="hint">
+            Agenda, Google Tasks e Gmail (somente leitura).
           </p>
         </section>
 
-        <!-- Spotify (Bloco 3C: Controle Completo Premium + Player Integrado Kiki) -->
+        <!-- Spotify -->
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">Spotify Premium (Bloco 3C)</h2>
-            <span id="lbl-spotify-status" class="card-sub">verificando...</span>
+            <h2 class="card-title">Spotify Premium</h2>
+            <span id="lbl-spotify-status" class="conn-pill">Verificando</span>
           </div>
           <div class="btn-grid">
-            <button id="btn-spotify-connect" class="success btn-full" type="button">Conectar Spotify</button>
+            <button id="btn-spotify-connect" class="primary btn-full" type="button">Conectar Spotify</button>
           </div>
-          <p id="lbl-spotify-info" class="hint" style="margin-top:10px;">
-            Play/pause, fila, curtir música atual, volume, trocar dispositivo e playlists.
+          <p id="lbl-spotify-info" class="hint">
+            Reprodução, fila, curtidas, volume, troca de dispositivo e playlists.
           </p>
-          <p id="lbl-spotify-player" class="hint" style="margin-top:6px;color:var(--blue);"></p>
+          <p id="lbl-spotify-player" class="hint" style="margin-top:4px;color:var(--blue);"></p>
         </section>
 
-        <!-- Casa Inteligente & Controle do PC (Etapa 4) -->
+        <!-- Casa Inteligente -->
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">Casa Inteligente & PC (Etapa 4)</h2>
-            <span id="lbl-smarthome-mode" class="card-sub">verificando...</span>
+            <h2 class="card-title">Casa Inteligente</h2>
+            <span id="lbl-smarthome-mode" class="conn-pill">Verificando</span>
           </div>
           <div id="smarthome-devices" style="display:grid;gap:8px;margin-bottom:10px;"></div>
           <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:8px;">
@@ -565,31 +642,31 @@
             <button type="button" class="scene-btn" data-scene="festa" style="padding:7px 4px;font-size:12px;">Festa</button>
           </div>
           <p id="lbl-pc-status" class="hint" style="margin-top:4px;">
-            Volume Windows: verificando...
+            Controle PC: verificando...
           </p>
         </section>
       </div>
 
-      <!-- Coluna Direita: Conversa + Log Técnico -->
-      <section class="card">
+      <!-- Coluna Direita: Conversa + Log -->
+      <section class="card sticky-card">
         <div class="card-header">
-          <h2 class="card-title">Interação ao Vivo</h2>
+          <h2 class="card-title">Ao Vivo</h2>
           <div class="tabs">
             <button id="tab-chat" class="tab-btn active" type="button">Conversa</button>
-            <button id="tab-log" class="tab-btn" type="button">Log Técnico</button>
+            <button id="tab-log" class="tab-btn" type="button">Log</button>
           </div>
         </div>
 
         <div id="chat-feed" class="feed">
           <div id="empty-chat" class="empty-state">
-            Clique em <strong>Acordar Kiki (Toque)</strong> ao lado e converse por voz ou digite abaixo para testar.
+            Clique em <strong>Acordar Kiki</strong> e converse por voz ou digite abaixo.
           </div>
         </div>
 
         <div id="log-list" class="log-list"></div>
 
         <div class="chat-input-row">
-          <input id="txt-input" type="text" placeholder="Enviar mensagem por texto (opcional)..." />
+          <input id="txt-input" type="text" placeholder="Mensagem para a Kiki..." />
           <button id="btn-send-text" type="button">Enviar</button>
         </div>
       </section>
@@ -656,8 +733,9 @@
     const btnSendText = $("btn-send-text");
 
     let ws = null;
+    let wsPingTimer = null;
     let currentState = "sleeping";
-    let followUpWindowMs = 5000;
+    let followUpWindowMs = 8000;
     let followUpRaf = null;
     let lastAssistantText = "";
     let currentAudio = null;
@@ -943,33 +1021,44 @@
       };
 
       isRecording = true;
-      lblRec.textContent = isFollowUp ? "gravando (janela 5s)..." : "gravando fala...";
+      const followUpSec = Math.round(followUpWindowMs / 1000);
+      lblRec.textContent = isFollowUp ? `gravando (janela ${followUpSec}s)...` : "gravando fala...";
       btnStopRec.disabled = false;
       btnDebugListen.disabled = true;
       mediaRecorder.start(200);
 
-      // VAD ajustado: 950ms de silêncio deixa a resposta bem mais ágil sem cortar frases curtas
-      const SPEECH_THRESHOLD = 0.014;
-      const SILENCE_AFTER_SPEECH_MS = 950;
-      const MIN_SPEECH_MS = 600;
-      const MAX_RECORDING_MS = 15000;
+      // VAD com maior tolerância para pausas naturais antes e durante a fala
+      const SPEECH_THRESHOLD = 0.015;
+      const SILENCE_AFTER_SPEECH_MS = 1800;
+      const MIN_SPEECH_MS = 500;
+      const NO_SPEECH_TIMEOUT_MS = 12000;
+      const MAX_RECORDING_MS = 30000;
       let firstLoudAt = 0;
+      let consecutiveLoudTicks = 0;
 
       vadInterval = setInterval(() => {
         if (!isRecording) return;
         const now = Date.now();
+        const elapsed = now - recordingStartedAt;
         const rms = getMicRms();
 
         if (rms > SPEECH_THRESHOLD) {
           if (!speechDetectedInTurn) {
-            firstLoudAt = now;
-            speechDetectedInTurn = true;
-            // Avisa o servidor que a fala começou -> cancela o timer de 5s!
-            stopFollowUpCountdown();
-            lblRec.textContent = "ouvindo sua fala...";
-            sendWs({ type: "speech_start" });
+            consecutiveLoudTicks += 1;
+            if (consecutiveLoudTicks >= 2) {
+              firstLoudAt = now;
+              lastLoudAt = now;
+              speechDetectedInTurn = true;
+              // Avisa o servidor que a fala começou -> cancela o timer de continuação!
+              stopFollowUpCountdown();
+              lblRec.textContent = "ouvindo sua fala...";
+              sendWs({ type: "speech_start" });
+            }
+          } else {
+            lastLoudAt = now;
           }
-          lastLoudAt = now;
+        } else if (!speechDetectedInTurn) {
+          consecutiveLoudTicks = 0;
         }
 
         if (
@@ -978,8 +1067,16 @@
           now - lastLoudAt >= SILENCE_AFTER_SPEECH_MS
         ) {
           stopRecording(false);
-        } else if (now - recordingStartedAt >= MAX_RECORDING_MS) {
-          stopRecording(!speechDetectedInTurn);
+        } else if (!speechDetectedInTurn && !isFollowUp && elapsed >= NO_SPEECH_TIMEOUT_MS) {
+          stopRecording(true);
+          sendWs({ type: "listen_stop", reason: "no_speech_timeout" });
+        } else if (elapsed >= MAX_RECORDING_MS) {
+          if (speechDetectedInTurn) {
+            stopRecording(false);
+          } else {
+            stopRecording(true);
+            sendWs({ type: "listen_stop", reason: "max_recording_timeout" });
+          }
         }
       }, 100);
     }
@@ -1242,6 +1339,10 @@
 
       ws.onopen = () => {
         addLog("Conectado ao Cérebro via WebSocket.", "log-ok");
+        clearInterval(wsPingTimer);
+        wsPingTimer = setInterval(() => {
+          sendWs({ type: "ping", ts: Date.now() });
+        }, 30_000);
         sendWs({
           type: "hello",
           deviceId: "voice-studio-pc",
@@ -1256,7 +1357,7 @@
 
         switch (msg.type) {
           case "welcome":
-            followUpWindowMs = msg.config?.followUpWindowMs || 5000;
+            followUpWindowMs = msg.config?.followUpWindowMs || 8000;
             lblSession.textContent = `sessão ${msg.sessionId.slice(0, 8)}`;
             voiceSelect.innerHTML = "";
             for (const v of msg.availableVoices || []) {
@@ -1331,6 +1432,8 @@
       };
 
       ws.onclose = () => {
+        clearInterval(wsPingTimer);
+        wsPingTimer = null;
         lblSession.textContent = "reconectando...";
         addLog("WebSocket encerrado. Reconectando em 2s...", "log-err");
         stopPassiveWakeWord();
@@ -1486,29 +1589,54 @@
       }
     });
 
+    function setVoiceConnPill(el, tone, label) {
+      if (!el) return;
+      el.className = tone ? `conn-pill ${tone}` : "conn-pill";
+      el.textContent = label;
+    }
+
     async function refreshGoogleStatus() {
       try {
         const res = await fetch("/auth/google/status");
         const data = await res.json();
         if (!data.configured) {
-          lblGoogleStatus.textContent = "aguardando .env";
+          setVoiceConnPill(lblGoogleStatus, "warn", "Não configurado");
           btnGooglePessoal.disabled = true;
           btnGoogleFaculdade.disabled = true;
           lblGoogleAccounts.textContent =
-            "Configure GOOGLE_OAUTH_CLIENT_ID e GOOGLE_OAUTH_CLIENT_SECRET no backend/.env para conectar.";
+            "Configure GOOGLE_OAUTH_CLIENT_ID e GOOGLE_OAUTH_CLIENT_SECRET para conectar.";
           return;
         }
         btnGooglePessoal.disabled = false;
         btnGoogleFaculdade.disabled = false;
         const list = data.accounts || [];
-        lblGoogleStatus.textContent =
-          list.length > 0 ? `${list.length} conectada(s)` : "pronto para conectar";
+        const pessoal = list.find((a) => a.account === "pessoal");
+        const faculdade = list.find((a) => a.account === "faculdade");
+
+        if (list.length > 0) {
+          setVoiceConnPill(
+            lblGoogleStatus,
+            "ok",
+            list.length === 1 ? "1 conectada" : `${list.length} conectadas`,
+          );
+        } else {
+          setVoiceConnPill(lblGoogleStatus, "", "Desconectado");
+        }
+
+        btnGooglePessoal.classList.toggle("connected-btn", Boolean(pessoal));
+        btnGooglePessoal.textContent = pessoal ? "✓ Pessoal conectado" : "Conectar Pessoal";
+        btnGooglePessoal.title = pessoal ? `Conectado: ${pessoal.email || "ok"} (clique para reconectar)` : "";
+
+        btnGoogleFaculdade.classList.toggle("connected-btn", Boolean(faculdade));
+        btnGoogleFaculdade.textContent = faculdade ? "✓ Faculdade conectada" : "Conectar Faculdade";
+        btnGoogleFaculdade.title = faculdade ? `Conectado: ${faculdade.email || "ok"} (clique para reconectar)` : "";
+
         lblGoogleAccounts.textContent =
           list.length > 0
-            ? "Conectadas: " + list.map((a) => `${a.account} (${a.email || "ok"})`).join(" • ")
+            ? list.map((a) => `${a.account}: ${a.email || "ativo"}`).join(" • ")
             : "Nenhuma conta conectada ainda. Clique acima para autorizar Pessoal e/ou Faculdade.";
       } catch {
-        lblGoogleStatus.textContent = "erro ao checar";
+        setVoiceConnPill(lblGoogleStatus, "warn", "Erro");
       }
     }
 
@@ -1647,32 +1775,39 @@
         const res = await fetch("/auth/spotify/status");
         const data = await res.json();
         if (!data.configured) {
-          lblSpotifyStatus.textContent = "aguardando .env";
+          setVoiceConnPill(lblSpotifyStatus, "warn", "Não configurado");
           btnSpotifyConnect.disabled = true;
           lblSpotifyInfo.textContent =
-            "Configure SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET no backend/.env para conectar.";
+            "Configure SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET para conectar.";
           lblSpotifyPlayer.textContent = "";
           return;
         }
         btnSpotifyConnect.disabled = false;
         if (data.connected) {
-          lblSpotifyStatus.textContent = "conectado";
-          btnSpotifyConnect.textContent = "Reconectar Spotify";
+          btnSpotifyConnect.classList.remove("primary");
+          btnSpotifyConnect.classList.add("connected-btn");
           lblSpotifyInfo.textContent = `Conectado como: ${data.displayName || "Spotify Premium"}.`;
           if (data.hasStreamingScope) {
+            setVoiceConnPill(lblSpotifyStatus, "ok", "Conectado");
+            btnSpotifyConnect.textContent = "✓ Spotify conectado (Reconectar)";
             loadSpotifyWebPlaybackSdk();
           } else {
+            setVoiceConnPill(lblSpotifyStatus, "warn", "Reconectar");
+            btnSpotifyConnect.textContent = "Reconectar Spotify";
             lblSpotifyPlayer.style.color = "var(--amber)";
             lblSpotifyPlayer.textContent =
               'Clique 1 vez em "Reconectar Spotify" acima para ativar o player embutido "Kiki (Mesa)".';
           }
         } else {
-          lblSpotifyStatus.textContent = "pronto para conectar";
+          setVoiceConnPill(lblSpotifyStatus, "", "Desconectado");
+          btnSpotifyConnect.classList.remove("connected-btn");
+          btnSpotifyConnect.classList.add("primary");
+          btnSpotifyConnect.textContent = "Conectar Spotify";
           lblSpotifyInfo.textContent = "Clique acima para autorizar sua conta Spotify Premium.";
           lblSpotifyPlayer.textContent = "";
         }
       } catch {
-        lblSpotifyStatus.textContent = "erro ao checar";
+        setVoiceConnPill(lblSpotifyStatus, "warn", "Erro");
       }
     }
 
@@ -1699,14 +1834,13 @@
         const sh = data.smartHome;
         const pc = data.pc;
 
-        lblSmartHomeMode.textContent =
-          sh.provider === "home-assistant"
-            ? sh.connected
-              ? "Home Assistant (Real)"
-              : "Home Assistant (offline)"
-            : "Simulador Virtual";
-        lblSmartHomeMode.style.color =
-          sh.provider === "home-assistant" && sh.connected ? "#86efac" : "";
+        if (sh.provider === "home-assistant" && sh.connected) {
+          setVoiceConnPill(lblSmartHomeMode, "ok", "Home Assistant");
+        } else if (sh.provider === "home-assistant") {
+          setVoiceConnPill(lblSmartHomeMode, "warn", "HA Offline");
+        } else {
+          setVoiceConnPill(lblSmartHomeMode, "info", "Simulador");
+        }
 
         smartHomeDevicesEl.innerHTML = "";
         if (sh.error) {
@@ -1727,11 +1861,12 @@
             row.style.display = "flex";
             row.style.alignItems = "center";
             row.style.justifyContent = "space-between";
-            row.style.padding = "8px 10px";
-            row.style.fontSize = "12px";
+            row.style.padding = "9px 12px";
+            row.style.borderRadius = "12px";
+            row.style.fontSize = "12.5px";
             row.style.textAlign = "left";
-            row.style.background = dev.isOn ? "rgba(124,92,255,0.12)" : "rgba(255,255,255,0.02)";
-            row.style.borderColor = dev.isOn ? "rgba(124,92,255,0.4)" : "var(--border)";
+            row.style.background = dev.isOn ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.02)";
+            row.style.borderColor = dev.isOn ? "rgba(255,255,255,0.22)" : "var(--border)";
 
             const left = document.createElement("span");
             left.style.display = "flex";

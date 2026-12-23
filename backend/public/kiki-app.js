@@ -30,11 +30,25 @@
   const drawer = $("drawer");
 
   const lblStatus = $("lbl-status");
+  const statusDot = $("status-dot");
   const lblPassive = $("lbl-passive");
+  const lblPowerBtn = $("lbl-power-btn");
   const lblMochiCount = $("lbl-mochi-count");
   const lblScaleInfo = $("lbl-scale-info");
   const lblSpotifyMini = $("lbl-spotify-mini");
+  const badgeSpotify = $("badge-spotify");
+  const btnSpotifyLink = $("btn-spotify-link");
+  const lblGooglePessoal = $("lbl-google-pessoal");
+  const badgeGooglePessoal = $("badge-google-pessoal");
+  const btnGooglePessoalLink = $("btn-google-pessoal-link");
+  const lblGoogleFaculdade = $("lbl-google-faculdade");
+  const badgeGoogleFaculdade = $("badge-google-faculdade");
+  const btnGoogleFaculdadeLink = $("btn-google-faculdade-link");
+  const badgeGps = $("badge-gps");
   const lblHomeMini = $("lbl-home-mini");
+  const badgeHome = $("badge-home");
+  const lblGpsSub = $("lbl-gps-sub");
+  const chatEmpty = $("chat-empty");
 
   const btnWake = $("btn-wake");
   const btnListen = $("btn-listen");
@@ -50,6 +64,72 @@
   const btnSend = $("btn-send");
   const exprGrid = $("expr-grid");
   const vmodeBtns = document.querySelectorAll(".vmode-btn");
+  const tabBtns = document.querySelectorAll(".tab-btn");
+  const sceneBtns = document.querySelectorAll(".scene-btn");
+
+  const STATE_LABELS = {
+    sleeping: "Dormindo",
+    standby: "Pronta",
+    listening: "Ouvindo",
+    thinking: "Pensando",
+    speaking: "Falando",
+    error: "Reconectando",
+  };
+
+  const EXPR_LABELS_PT = {
+    neutral: "Neutra",
+    happy: "Feliz",
+    laughing: "Rindo",
+    loving: "Apaixonada",
+    kissy: "Carinho",
+    cool: "Estilosa",
+    curious: "Curiosa",
+    focused: "Focada",
+    surprised: "Surpresa",
+    shocked: "Chocada",
+    confused: "Confusa",
+    embarrassed: "Tímida",
+    silly: "Zoeira",
+    winking: "Piscando",
+    sad: "Triste",
+    crying: "Chorando",
+    angry: "Brava",
+    furious: "Furiosa",
+    tired: "Cansada",
+    yawn: "Bocejo",
+    sleeping: "Dormindo",
+    dizzy: "Tonta",
+    dancing: "Música",
+  };
+
+  function setConnBadge(el, tone, label) {
+    if (!el) return;
+    el.className = tone ? `conn-badge ${tone}` : "conn-badge";
+    el.textContent = label;
+  }
+
+  function setCloudConnectedUi(isOnline) {
+    if (!isOnline && statusDot) {
+      statusDot.classList.remove("online", "active");
+      statusDot.classList.add("offline");
+    }
+  }
+
+  function updateStatusBadge(state) {
+    lblStatus.textContent = STATE_LABELS[state] || state;
+    if (!statusDot) return;
+    statusDot.classList.remove("online", "active", "offline");
+    if (state === "error") {
+      statusDot.classList.add("offline");
+      setCloudConnectedUi(false);
+      return;
+    }
+    setCloudConnectedUi(true);
+    if (state === "standby" || state === "sleeping") statusDot.classList.add("online");
+    else if (state === "listening" || state === "thinking" || state === "speaking") {
+      statusDot.classList.add("active");
+    }
+  }
 
   // Motor Vetorial 60 FPS
   const face = new window.KikiFaceEngine(canvas);
@@ -57,8 +137,10 @@
 
   // Estado da aplicação
   let ws = null;
+  let wsPingTimer = null;
+  let shouldStayAwake = false;
   let currentState = "sleeping";
-  let followUpWindowMs = 5000;
+  let followUpWindowMs = 8000;
   let standbyTimeoutMs = 5 * 60_000;
   let followUpEndAt = 0;
   let followUpRaf = null;
@@ -66,6 +148,7 @@
   let visualMode = "hybrid"; // "hybrid" | "vector" | "mochi"
   let subtitlesEnabled = true;
   let subtitleTimer = null;
+  let wakeWordDebounceTimer = null;
   let kikiVolume = 1.0;
 
   // Áudio TTS + Web Audio API (volume firme desde o 1º ms + AnalyserNode pro lip-sync)
@@ -175,6 +258,7 @@
   }
 
   function appendChat(who, text) {
+    if (chatEmpty) chatEmpty.style.display = "none";
     const div = document.createElement("div");
     div.className = `chat-msg ${who}`;
     div.textContent = text;
@@ -214,7 +298,10 @@
       const res = await fetch("/api/mochi-gifs");
       if (!res.ok) return;
       mochiCatalog = await res.json();
-      lblMochiCount.textContent = `${mochiCatalog.total || 0} GIFs`;
+      lblMochiCount.textContent =
+        mochiCatalog.total > 0
+          ? `${mochiCatalog.total} reações em GIF`
+          : "Modo 100% vetorial";
     } catch {}
   }
 
@@ -505,6 +592,16 @@
     if (currentState === "speaking" || currentState === "thinking") {
       stopAudioPlayback();
       sendWs({ type: "interrupt" });
+      return;
+    }
+
+    if (currentState === "listening") {
+      if (speechDetectedInTurn) {
+        stopRecording(false);
+      } else {
+        stopRecording(true);
+        sendWs({ type: "listen_stop", reason: "tap_cancel" });
+      }
       return;
     }
 
@@ -827,7 +924,11 @@
   async function startRecording(isFollowUp) {
     if (isRecording) return;
     const ok = await ensureMicrophone();
-    if (!ok) return;
+    if (!ok) {
+      showSubtitle("Microfone indisponível — verifique a permissão", 4000);
+      sendWs({ type: "listen_stop", reason: "mic_unavailable" });
+      return;
+    }
 
     stopPassiveWakeWord();
     hideMochiGif();
@@ -878,17 +979,20 @@
     mediaRecorder.start(200);
 
     const MIN_SPEECH_THRESHOLD = 0.016;
-    const SILENCE_AFTER_SPEECH_MS = 950;
-    const MIN_SPEECH_MS = 600;
-    const MAX_RECORDING_MS = 15000;
-    const CALIBRATION_MS = 250;
+    const SILENCE_AFTER_SPEECH_MS = 1800;
+    const MIN_SPEECH_MS = 500;
+    const NO_SPEECH_TIMEOUT_MS = 12000;
+    const MAX_RECORDING_MS = 30000;
+    const CALIBRATION_MS = 280;
     let firstLoudAt = 0;
     let noiseFloor = 0.008;
     let noiseSamples = 0;
     let consecutiveLoudTicks = 0;
 
-    // VAD com piso de ruído adaptativo: se houver música tocando nas caixas do PC,
-    // mede o nível ambiente e só dispara quando a voz se destaca acima da música!
+    // VAD com piso de ruído adaptativo + paciência maior antes e durante a fala:
+    // - Exige 2 ticks consecutivos (~200ms) para não disparar com o final da palavra "Kiki" ou clique
+    // - Aguarda até 12s em silêncio após dizer "Kiki" antes de voltar para standby
+    // - Tolera pausas de até 1.8s no meio da frase sem cortar o pensamento
     vadInterval = setInterval(() => {
       if (!isRecording) return;
       const now = Date.now();
@@ -908,8 +1012,7 @@
       if (!speechDetectedInTurn) {
         if (rms > startThreshold) {
           consecutiveLoudTicks += 1;
-          const requiredTicks = isFollowUp ? 2 : 1;
-          if (consecutiveLoudTicks >= requiredTicks) {
+          if (consecutiveLoudTicks >= 2) {
             firstLoudAt = now;
             lastLoudAt = now;
             speechDetectedInTurn = true;
@@ -931,8 +1034,16 @@
         now - lastLoudAt >= SILENCE_AFTER_SPEECH_MS
       ) {
         stopRecording(false);
-      } else if (now - recordingStartedAt >= MAX_RECORDING_MS) {
-        stopRecording(!speechDetectedInTurn);
+      } else if (!speechDetectedInTurn && !isFollowUp && elapsed >= NO_SPEECH_TIMEOUT_MS) {
+        stopRecording(true);
+        sendWs({ type: "listen_stop", reason: "no_speech_timeout" });
+      } else if (elapsed >= MAX_RECORDING_MS) {
+        if (speechDetectedInTurn) {
+          stopRecording(false);
+        } else {
+          stopRecording(true);
+          sendWs({ type: "listen_stop", reason: "max_recording_timeout" });
+        }
       }
     }, 100);
   }
@@ -979,6 +1090,8 @@
       hideMochiGif();
 
       if (afterWake.length >= 4 && isFinal) {
+        clearTimeout(wakeWordDebounceTimer);
+        wakeWordDebounceTimer = null;
         passiveWakeCooldownUntil = Date.now() + 1500;
         stopPassiveWakeWord();
         const normalized = `Kiki, ${afterWake}`;
@@ -988,10 +1101,29 @@
         return;
       }
 
+      if (afterWake.length >= 4 && !isFinal) {
+        // Usuário continuou falando logo após "Kiki" — cancela o disparo imediato para capturar a frase inteira!
+        clearTimeout(wakeWordDebounceTimer);
+        wakeWordDebounceTimer = null;
+        return;
+      }
+
       if (afterWake.length < 4) {
-        passiveWakeCooldownUntil = Date.now() + 1500;
-        stopPassiveWakeWord();
-        sendWs({ type: "wake_word", keyword: "kiki" });
+        const triggerListen = () => {
+          wakeWordDebounceTimer = null;
+          if (currentState !== "standby") return;
+          passiveWakeCooldownUntil = Date.now() + 1500;
+          stopPassiveWakeWord();
+          sendWs({ type: "wake_word", keyword: "kiki" });
+        };
+
+        if (isFinal) {
+          clearTimeout(wakeWordDebounceTimer);
+          triggerListen();
+        } else if (!wakeWordDebounceTimer) {
+          // Aguarda 450ms para ver se o usuário emendou o comando na mesma frase
+          wakeWordDebounceTimer = setTimeout(triggerListen, 450);
+        }
       }
     };
 
@@ -1050,6 +1182,8 @@
   }
 
   function stopPassiveWakeWord() {
+    clearTimeout(wakeWordDebounceTimer);
+    wakeWordDebounceTimer = null;
     passiveActive = false;
     if (passiveRecognition) {
       try {
@@ -1227,7 +1361,15 @@
       const spRes = await fetch("/auth/spotify/status");
       const sp = await spRes.json();
       if (sp.connected && sp.hasStreamingScope) {
-        lblSpotifyMini.textContent = 'Spotify: conectando "Kiki (Mesa)"...';
+        setConnBadge(badgeSpotify, "ok", "Conectado");
+        lblSpotifyMini.textContent = sp.displayName
+          ? `${sp.displayName} • "Kiki (Mesa)"`
+          : 'Conectado • "Kiki (Mesa)"';
+        if (btnSpotifyLink) {
+          btnSpotifyLink.textContent = "Reconectar";
+          btnSpotifyLink.classList.remove("active");
+          btnSpotifyLink.classList.add("connected");
+        }
         if (!spotifySdkLoaded) {
           spotifySdkLoaded = true;
           window.onSpotifyWebPlaybackSDKReady = setupSpotifyPlayerInstance;
@@ -1236,21 +1378,89 @@
           s.async = true;
           document.body.appendChild(s);
         }
+      } else if (sp.connected) {
+        setConnBadge(badgeSpotify, "warn", "Reconectar");
+        lblSpotifyMini.textContent = "Falta permissão do player na Kiki";
+        if (btnSpotifyLink) {
+          btnSpotifyLink.textContent = "Reconectar";
+          btnSpotifyLink.classList.add("active");
+          btnSpotifyLink.classList.remove("connected");
+        }
       } else {
-        lblSpotifyMini.textContent = sp.connected
-          ? "Spotify: conectado (reconecte em /voice pro player Kiki)"
-          : "Spotify: desconectado (conecte em /voice)";
+        setConnBadge(badgeSpotify, "", "Off");
+        lblSpotifyMini.textContent = "Desconectado";
+        if (btnSpotifyLink) {
+          btnSpotifyLink.textContent = "Conectar";
+          btnSpotifyLink.classList.add("active");
+          btnSpotifyLink.classList.remove("connected");
+        }
       }
-    } catch {}
+    } catch {
+      setConnBadge(badgeSpotify, "warn", "Erro");
+    }
+
+    try {
+      const gRes = await fetch("/auth/google/status");
+      const g = await gRes.json();
+      const accs = g.accounts || [];
+      const pessoal = accs.find((a) => a.account === "pessoal");
+      const faculdade = accs.find((a) => a.account === "faculdade");
+
+      if (pessoal) {
+        setConnBadge(badgeGooglePessoal, "ok", "Conectado");
+        if (lblGooglePessoal) lblGooglePessoal.textContent = pessoal.email || "Conta pessoal ativa";
+        if (btnGooglePessoalLink) {
+          btnGooglePessoalLink.textContent = "Reconectar";
+          btnGooglePessoalLink.classList.remove("active");
+          btnGooglePessoalLink.classList.add("connected");
+        }
+      } else {
+        setConnBadge(badgeGooglePessoal, "", "Off");
+        if (lblGooglePessoal) lblGooglePessoal.textContent = "Não conectada";
+        if (btnGooglePessoalLink) {
+          btnGooglePessoalLink.textContent = "Conectar";
+          btnGooglePessoalLink.classList.add("active");
+          btnGooglePessoalLink.classList.remove("connected");
+        }
+      }
+
+      if (faculdade) {
+        setConnBadge(badgeGoogleFaculdade, "ok", "Conectado");
+        if (lblGoogleFaculdade) lblGoogleFaculdade.textContent = faculdade.email || "Conta faculdade ativa";
+        if (btnGoogleFaculdadeLink) {
+          btnGoogleFaculdadeLink.textContent = "Reconectar";
+          btnGoogleFaculdadeLink.classList.remove("active");
+          btnGoogleFaculdadeLink.classList.add("connected");
+        }
+      } else {
+        setConnBadge(badgeGoogleFaculdade, "", "Off");
+        if (lblGoogleFaculdade) lblGoogleFaculdade.textContent = "Não conectada";
+        if (btnGoogleFaculdadeLink) {
+          btnGoogleFaculdadeLink.textContent = "Conectar";
+          btnGoogleFaculdadeLink.classList.add("active");
+          btnGoogleFaculdadeLink.classList.remove("connected");
+        }
+      }
+    } catch {
+      setConnBadge(badgeGooglePessoal, "warn", "Erro");
+      setConnBadge(badgeGoogleFaculdade, "warn", "Erro");
+    }
 
     try {
       const shRes = await fetch("/api/smart-home/state");
       const sh = await shRes.json();
       const count = sh.smartHome?.devices?.length || 0;
-      const modeLabel =
-        sh.smartHome?.provider === "home-assistant" ? "Home Assistant" : "Simulador";
-      lblHomeMini.textContent = `Casa Inteligente: ${modeLabel} (${count} dispositivos)`;
-    } catch {}
+      const isRealHa = sh.smartHome?.provider === "home-assistant" && sh.smartHome?.connected;
+      if (isRealHa) {
+        setConnBadge(badgeHome, "ok", "Online");
+        lblHomeMini.textContent = `Home Assistant • ${count} dispositivos`;
+      } else {
+        setConnBadge(badgeHome, "info", "Simulador");
+        lblHomeMini.textContent = `${count} dispositivos virtuais`;
+      }
+    } catch {
+      setConnBadge(badgeHome, "warn", "Erro");
+    }
   }
 
   // =========================================================================
@@ -1258,10 +1468,13 @@
   // =========================================================================
 
   function updateControlsState() {
-    btnWake.disabled = currentState !== "sleeping";
-    btnSleep.disabled = currentState === "sleeping";
+    const isSleeping = currentState === "sleeping";
+    btnWake.disabled = false;
+    btnWake.classList.toggle("primary", isSleeping);
+    if (lblPowerBtn) lblPowerBtn.textContent = isSleeping ? "Acordar" : "Dormir";
+    btnSleep.disabled = isSleeping;
     btnListen.disabled =
-      currentState === "sleeping" || currentState === "thinking" || currentState === "speaking";
+      isSleeping || currentState === "thinking" || currentState === "speaking";
     btnInterrupt.disabled = currentState !== "speaking" && currentState !== "thinking";
   }
 
@@ -1270,7 +1483,13 @@
     ws = new WebSocket(`${proto}//${location.host}/ws`);
 
     ws.onopen = () => {
-      lblStatus.textContent = "online • aguardando acordar";
+      setCloudConnectedUi(true);
+      lblStatus.textContent = "Conectada";
+      clearInterval(wsPingTimer);
+      // Keepalive a cada 30s para evitar quedas silenciosas de WebSocket na nuvem/Wi-Fi
+      wsPingTimer = setInterval(() => {
+        sendWs({ type: "ping", ts: Date.now() });
+      }, 30_000);
       sendWs({
         type: "hello",
         deviceId: "kiki-virtual-body",
@@ -1284,20 +1503,25 @@
       const msg = JSON.parse(event.data);
       switch (msg.type) {
         case "welcome":
-          followUpWindowMs = msg.config?.followUpWindowMs || 5000;
+          followUpWindowMs = msg.config?.followUpWindowMs || 8000;
           standbyTimeoutMs = msg.config?.standbyTimeoutMs || 300_000;
           currentState = msg.state;
           face.setState(msg.state, msg.mood);
           updateControlsState();
-          lblStatus.textContent = `${msg.state} • sessão ${msg.sessionId.slice(0, 6)}`;
-          if (msg.state === "sleeping") startSleepBlackoutTimer();
-          else cancelSleepBlackout();
+          updateStatusBadge(msg.state);
+          if (shouldStayAwake && msg.state === "sleeping") {
+            // Se reconectou após queda rápida de rede enquanto estava acordada, re-acorda automaticamente
+            sendWs({ type: "wake" });
+          } else if (msg.state === "sleeping") {
+            startSleepBlackoutTimer();
+          } else {
+            cancelSleepBlackout();
+          }
           break;
 
         case "state": {
           currentState = msg.state;
-          lblStatus.textContent =
-            `${msg.state} • ${msg.mood}` + (msg.mode ? ` (${msg.mode})` : "");
+          updateStatusBadge(msg.state);
           face.setState(msg.state, msg.mood, msg.activity || null);
           updateControlsState();
           updateSpotifyDucking(msg.state, msg.reason || "");
@@ -1308,6 +1532,7 @@
           }
 
           if (msg.state === "sleeping") {
+            shouldStayAwake = false;
             stopSpotifyPolling();
             externalSpotifyIsPlaying = false;
             face.setMusicPlaying(false);
@@ -1386,7 +1611,6 @@
             const isRound = msg.frameMode === "round";
             faceShell.classList.toggle("round-frame", isRound);
             btnFrameToggle.classList.toggle("active", isRound);
-            btnFrameToggle.textContent = isRound ? "Tela Cheia OLED" : "Moldura Redonda";
             setTimeout(() => face.resize(), 300);
             face.resize();
           }
@@ -1412,9 +1636,6 @@
           if (typeof msg.subtitles === "boolean") {
             subtitlesEnabled = msg.subtitles;
             btnToggleSubtitles.classList.toggle("active", subtitlesEnabled);
-            btnToggleSubtitles.textContent = subtitlesEnabled
-              ? "Legendas: ON"
-              : "Legendas: OFF";
             if (!subtitlesEnabled) subtitleBar.classList.remove("visible");
           }
           break;
@@ -1429,7 +1650,10 @@
     };
 
     ws.onclose = () => {
-      lblStatus.textContent = "reconectando...";
+      clearInterval(wsPingTimer);
+      wsPingTimer = null;
+      setCloudConnectedUi(false);
+      lblStatus.textContent = "Reconectando...";
       stopPassiveWakeWord();
       stopRecording(true);
       setTimeout(connectWs, 2000);
@@ -1441,6 +1665,7 @@
   // =========================================================================
 
   async function wakeKikiAction() {
+    shouldStayAwake = true;
     await ensureMicrophone();
     releaseMediaStreamOnly();
     try {
@@ -1466,7 +1691,14 @@
   });
   btnCloseDrawer.addEventListener("click", () => setDrawerOpen(false));
 
-  btnWake.addEventListener("click", wakeKikiAction);
+  btnWake.addEventListener("click", () => {
+    if (currentState === "sleeping") {
+      wakeKikiAction();
+    } else {
+      stopAudioPlayback();
+      sendWs({ type: "sleep", reason: "manual" });
+    }
+  });
   btnSleep.addEventListener("click", () => {
     stopAudioPlayback();
     sendWs({ type: "sleep", reason: "manual" });
@@ -1480,18 +1712,47 @@
     sendWs({ type: "interrupt" });
   });
 
+  // Abas do painel moderno (Conversa / Aparência / Conexões)
+  tabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.tab;
+      tabBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll(".tab-panel").forEach((p) => {
+        p.classList.toggle("active", p.id === `tab-${target}`);
+      });
+    });
+  });
+
+  // Cenas rápidas da Casa Inteligente direto no painel
+  sceneBtns.forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const scene = btn.dataset.scene;
+      try {
+        const res = await fetch("/api/smart-home/scene", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scene }),
+        });
+        if (res.ok) {
+          showSubtitle(`Cena "${scene}" ativada!`, 2500);
+        }
+      } catch {}
+    });
+  });
+
   btnFullscreen.addEventListener("click", () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
+      btnFullscreen.textContent = "Sair";
     } else {
       document.exitFullscreen?.().catch(() => {});
+      btnFullscreen.textContent = "Expandir";
     }
   });
 
   btnFrameToggle.addEventListener("click", () => {
     const isRound = faceShell.classList.toggle("round-frame");
     btnFrameToggle.classList.toggle("active", isRound);
-    btnFrameToggle.textContent = isRound ? "Tela Cheia OLED" : "Moldura Redonda";
     setTimeout(() => face.resize(), 300);
     face.resize();
   });
@@ -1519,13 +1780,12 @@
   btnToggleSubtitles.addEventListener("click", () => {
     subtitlesEnabled = !subtitlesEnabled;
     btnToggleSubtitles.classList.toggle("active", subtitlesEnabled);
-    btnToggleSubtitles.textContent = subtitlesEnabled ? "Legendas: ON" : "Legendas: OFF";
     if (!subtitlesEnabled) subtitleBar.classList.remove("visible");
   });
 
   btnLocation.addEventListener("click", () => {
     if (!("geolocation" in navigator)) return;
-    btnLocation.textContent = "Buscando GPS...";
+    btnLocation.textContent = "Buscando...";
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         sendWs({
@@ -1533,11 +1793,15 @@
           latitude: Number(pos.coords.latitude.toFixed(4)),
           longitude: Number(pos.coords.longitude.toFixed(4)),
         });
-        btnLocation.textContent = "GPS Ativo";
-        btnLocation.classList.add("active");
+        btnLocation.textContent = "Ativo";
+        btnLocation.classList.remove("active");
+        btnLocation.classList.add("connected");
+        setConnBadge(badgeGps, "ok", "Ativo");
+        if (lblGpsSub) lblGpsSub.textContent = "Localização precisa ativa";
       },
       () => {
-        btnLocation.textContent = "GPS Recusado";
+        btnLocation.textContent = "Tentar de novo";
+        setConnBadge(badgeGps, "warn", "Negado");
       },
       { timeout: 8000 },
     );
@@ -1564,17 +1828,17 @@
     if (e.key === "Enter") sendTextMsg();
   });
 
-  // Popula grade de teste rápido das 24 expressões vetoriais 60 FPS
+  // Popula grade recolhível de expressões com nomes em português
   for (const expr of window.KIKI_EXPRESSIONS || []) {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "expr-chip";
-    chip.textContent = expr;
+    chip.textContent = EXPR_LABELS_PT[expr] || expr;
     chip.addEventListener("click", () => {
       cancelSleepBlackout();
       hideMochiGif();
       face.setTemporaryExpression(expr, 3500);
-      lblScaleInfo.textContent = `Preview vetorial: ${expr}`;
+      lblScaleInfo.textContent = `Expressão: ${EXPR_LABELS_PT[expr] || expr}`;
     });
     exprGrid.appendChild(chip);
   }
@@ -1584,6 +1848,22 @@
       spotifyPlayer.disconnect();
     }
   });
+
+  // Feedback discreto quando volta de uma conexão OAuth (Google / Spotify)
+  (function handleOAuthReturnNotice() {
+    const params = new URLSearchParams(location.search);
+    const connected = params.get("connected");
+    if (!connected) return;
+    const account = params.get("account");
+    const label =
+      connected === "spotify"
+        ? "✓ Spotify conectado!"
+        : connected === "google"
+          ? `✓ Google (${account === "faculdade" ? "Faculdade" : "Pessoal"}) conectado!`
+          : "✓ Conectado!";
+    showSubtitle(label, 4200);
+    history.replaceState(null, "", "/");
+  })();
 
   loadMochiCatalog();
   initIntegrationsStatus();

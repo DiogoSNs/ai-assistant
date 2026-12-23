@@ -14,6 +14,13 @@ import {
   type ServerMessage,
 } from "./protocol/messages.js";
 import {
+  KIKI_SESSION_COOKIE,
+  buildSessionSetCookieHeader,
+  constantTimeStringEqual,
+  isRequestAuthorized,
+  renderPinUnlockHtml,
+} from "./security/pinAuth.js";
+import {
   AssistantSession,
   type SessionConfig,
 } from "./session/sessionManager.js";
@@ -25,8 +32,10 @@ import {
 } from "./voice/types.js";
 
 export interface RegisterRoutesOptions {
-  /** Adaptador de WebSocket específico do runtime (Node.js local ou Cloudflare Workers). */
-  upgradeWebSocket: UpgradeWebSocket;
+  /** Adaptador de WebSocket específico do runtime (Node.js local; opcional no Durable Object). */
+  upgradeWebSocket?: UpgradeWebSocket;
+  /** PIN opcional para proteger o acesso quando publicado na internet. */
+  accessPin?: string;
   /** Sobrescrita opcional dos tempos da sessão (útil em testes automatizados). */
   sessionConfig?: Partial<SessionConfig>;
   /** Fábrica que cria uma instância do Cérebro (Kiki) para cada conexão WebSocket. */
@@ -85,6 +94,7 @@ export function registerRoutes(
   app: Hono,
   {
     upgradeWebSocket,
+    accessPin,
     sessionConfig,
     createBrain,
     stt,
@@ -99,6 +109,51 @@ export function registerRoutes(
     pcControl,
   }: RegisterRoutesOptions,
 ): Hono {
+  const configuredPin = accessPin?.trim();
+  if (configuredPin) {
+    const publicPaths = new Set([
+      "/health",
+      "/manifest.json",
+      "/icon.svg",
+      "/auth/pin",
+    ]);
+
+    app.post("/auth/pin", async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as { pin?: unknown };
+      const provided = typeof body.pin === "string" ? body.pin.trim() : "";
+      if (!provided || !(await constantTimeStringEqual(provided, configuredPin))) {
+        return c.json({ ok: false, error: "PIN incorreto." }, 401);
+      }
+      const isHttps = new URL(c.req.url).protocol === "https:";
+      const setCookie = await buildSessionSetCookieHeader(configuredPin, isHttps);
+      return c.json({ ok: true }, 200, { "Set-Cookie": setCookie });
+    });
+
+    app.delete("/auth/pin", (c) => {
+      return c.json({ ok: true }, 200, {
+        "Set-Cookie": `${KIKI_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+      });
+    });
+
+    app.use("*", async (c, next) => {
+      if (publicPaths.has(c.req.path)) {
+        await next();
+        return;
+      }
+      const ok = await isRequestAuthorized(c.req.raw, configuredPin);
+      if (ok) {
+        await next();
+        return;
+      }
+      if (c.req.method === "GET" && (c.req.path === "/" || c.req.path === "/voice")) {
+        return c.html(renderPinUnlockHtml(c.req.path), 200, {
+          "Cache-Control": "no-store",
+        });
+      }
+      return c.json({ error: "UNAUTHORIZED", message: "PIN necessário." }, 401);
+    });
+  }
+
   // Endpoint simples de monitoramento e verificação de saúde do serviço
   app.get("/health", (c) => {
     const quotaProvider = tts as
@@ -262,7 +317,7 @@ export function registerRoutes(
         `<html><body style="font-family:system-ui;background:#0f1117;color:#eee;padding:32px;">
           <h2>Google OAuth ainda não configurado</h2>
           <p>Preencha <code>GOOGLE_OAUTH_CLIENT_ID</code> e <code>GOOGLE_OAUTH_CLIENT_SECRET</code> no arquivo <code>backend/.env</code> e reinicie o servidor.</p>
-          <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
+          <p><a href="/" style="color:#ffffff;">Voltar para a Kiki</a></p>
         </body></html>`,
         503,
       );
@@ -284,7 +339,7 @@ export function registerRoutes(
         `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
           <h2>Autorização cancelada</h2>
           <p>O Google retornou: <code>${escapeHtml(errorParam)}</code></p>
-          <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
+          <p><a href="/" style="color:#ffffff;">Voltar para a Kiki</a></p>
         </body></html>`,
         400,
       );
@@ -298,22 +353,18 @@ export function registerRoutes(
 
     try {
       const linked = await googleAuth.handleCallback(code, state);
-      return c.html(
-        `<html><body style="font-family:system-ui;background:#0f1117;color:#e6ebf5;padding:32px;">
-          <h2 style="color:#86efac;">Conta Google conectada com sucesso!</h2>
-          <p>Perfil: <strong>${escapeHtml(linked.account)}</strong> (${escapeHtml(linked.email ?? "e-mail conectado")})</p>
-          <p>A Kiki agora tem acesso à sua <strong>Google Agenda</strong>, <strong>Google Tasks</strong> e <strong>Gmail (somente leitura)</strong>.</p>
-          <p><a href="/voice" style="color:#8b7bff;font-weight:600;">Voltar para o Voice Studio</a></p>
-        </body></html>`,
+      return c.redirect(
+        `/?connected=google&account=${encodeURIComponent(linked.account)}`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro ao concluir OAuth.";
       return c.html(
-        `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
-          <h2>Erro ao conectar conta Google</h2>
-          <p>${escapeHtml(msg)}</p>
-          <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
-        </body></html>`,
+        renderOAuthResultPage({
+          ok: false,
+          title: "Erro ao conectar conta Google",
+          badge: "Falha",
+          detail: msg,
+        }),
         500,
       );
     }
@@ -416,7 +467,7 @@ export function registerRoutes(
         `<html><body style="font-family:system-ui;background:#0f1117;color:#eee;padding:32px;">
           <h2>Spotify OAuth ainda não configurado</h2>
           <p>Preencha <code>SPOTIFY_CLIENT_ID</code> e <code>SPOTIFY_CLIENT_SECRET</code> no arquivo <code>backend/.env</code> e reinicie o servidor.</p>
-          <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
+          <p><a href="/" style="color:#ffffff;">Voltar para a Kiki</a></p>
         </body></html>`,
         503,
       );
@@ -430,19 +481,20 @@ export function registerRoutes(
     }
 
     const reqUrl = new URL(c.req.url);
-    const voiceBackUrl =
+    const kikiHomeUrl =
       reqUrl.hostname === "127.0.0.1"
-        ? `${reqUrl.protocol}//localhost:${reqUrl.port || "3001"}/voice`
-        : "/voice";
+        ? `${reqUrl.protocol}//localhost:${reqUrl.port || "3001"}/`
+        : "/";
 
     const errorParam = c.req.query("error");
     if (errorParam) {
       return c.html(
-        `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
-          <h2>Autorização do Spotify cancelada</h2>
-          <p>O Spotify retornou: <code>${escapeHtml(errorParam)}</code></p>
-          <p><a href="${escapeHtml(voiceBackUrl)}" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
-        </body></html>`,
+        renderOAuthResultPage({
+          ok: false,
+          title: "Autorização do Spotify cancelada",
+          badge: "Cancelado",
+          detail: `O Spotify retornou: ${errorParam}`,
+        }),
         400,
       );
     }
@@ -454,24 +506,18 @@ export function registerRoutes(
     }
 
     try {
-      const linked = await spotifyAuth.handleCallback(code, state);
-      return c.html(
-        `<html><body style="font-family:system-ui;background:#0f1117;color:#e6ebf5;padding:32px;">
-          <h2 style="color:#86efac;">Spotify conectado com sucesso!</h2>
-          <p>Conta: <strong>${escapeHtml(linked.displayName ?? linked.userId ?? "Spotify Premium")}</strong></p>
-          <p>A Kiki agora consegue tocar músicas, colocar na fila, curtir faixas, mudar volume, trocar dispositivo e gerenciar playlists!</p>
-          <p><a href="${escapeHtml(voiceBackUrl)}" style="color:#8b7bff;font-weight:600;">Voltar para o Voice Studio</a></p>
-        </body></html>`,
-      );
+      await spotifyAuth.handleCallback(code, state);
+      return c.redirect(`${kikiHomeUrl}?connected=spotify`);
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Erro ao concluir OAuth do Spotify.";
       return c.html(
-        `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
-          <h2>Erro ao conectar Spotify</h2>
-          <p>${escapeHtml(msg)}</p>
-          <p><a href="${escapeHtml(voiceBackUrl)}" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
-        </body></html>`,
+        renderOAuthResultPage({
+          ok: false,
+          title: "Erro ao conectar Spotify",
+          badge: "Falha",
+          detail: msg,
+        }),
         500,
       );
     }
@@ -550,89 +596,197 @@ export function registerRoutes(
   });
 
   // Canal principal em tempo real entre o Corpo (simulador/ESP32) e o Cérebro
-  app.get(
-    "/ws",
-    upgradeWebSocket(() => {
-      let session: AssistantSession | null = null;
+  if (upgradeWebSocket) {
+    app.get(
+      "/ws",
+      upgradeWebSocket(() => {
+        let session: AssistantSession | null = null;
 
-      return {
-        onOpen(_event, ws) {
-          const send = (message: ServerMessage) => {
-            try {
-              ws.send(JSON.stringify(message));
-            } catch {
-              // Ignora envio tardio se o socket fechou no meio de uma resposta assíncrona
+        return {
+          onOpen(_event, ws) {
+            const send = (message: ServerMessage) => {
+              try {
+                ws.send(JSON.stringify(message));
+              } catch {
+                // Ignora envio tardio se o socket fechou no meio de uma resposta assíncrona
+              }
+            };
+            session = new AssistantSession(send, {
+              config: sessionConfig,
+              brain: createBrain?.(),
+              stt,
+              tts,
+              defaultVoice,
+            });
+          },
+
+          onMessage(event, ws) {
+            if (!session) return;
+
+            // Frames binários puros (futuro streaming Opus do ESP32)
+            if (typeof event.data !== "string") {
+              ws.send(
+                JSON.stringify({
+                  type: "error",
+                  code: "BINARY_AUDIO_RESERVED",
+                  message:
+                    "Envie áudio pelo evento JSON 'user_audio' na Etapa 2; frames binários Opus entram na Etapa 7.",
+                } satisfies ServerMessage),
+              );
+              return;
             }
-          };
-          session = new AssistantSession(send, {
-            config: sessionConfig,
-            brain: createBrain?.(),
-            stt,
-            tts,
-            defaultVoice,
-          });
-        },
 
-        onMessage(event, ws) {
-          if (!session) return;
+            // 1. Faz o parse seguro do JSON recebido
+            let raw: unknown;
+            try {
+              raw = JSON.parse(event.data);
+            } catch {
+              ws.send(
+                JSON.stringify({
+                  type: "error",
+                  code: "INVALID_JSON",
+                  message: "Mensagem recebida não é um JSON válido.",
+                } satisfies ServerMessage),
+              );
+              return;
+            }
 
-          // Frames binários puros (futuro streaming Opus do ESP32)
-          if (typeof event.data !== "string") {
-            ws.send(
-              JSON.stringify({
-                type: "error",
-                code: "BINARY_AUDIO_RESERVED",
-                message:
-                  "Envie áudio pelo evento JSON 'user_audio' na Etapa 2; frames binários Opus entram na Etapa 7.",
-              } satisfies ServerMessage),
-            );
-            return;
-          }
+            // 2. Valida o payload contra o contrato oficial (Zod)
+            const parsed = ClientMessageSchema.safeParse(raw);
+            if (!parsed.success) {
+              ws.send(
+                JSON.stringify({
+                  type: "error",
+                  code: "INVALID_MESSAGE",
+                  message: parsed.error.issues
+                    .map(
+                      (issue) =>
+                        `${issue.path.join(".") || "root"}: ${issue.message}`,
+                    )
+                    .join("; "),
+                } satisfies ServerMessage),
+              );
+              return;
+            }
 
-          // 1. Faz o parse seguro do JSON recebido
-          let raw: unknown;
-          try {
-            raw = JSON.parse(event.data);
-          } catch {
-            ws.send(
-              JSON.stringify({
-                type: "error",
-                code: "INVALID_JSON",
-                message: "Mensagem recebida não é um JSON válido.",
-              } satisfies ServerMessage),
-            );
-            return;
-          }
+            // 3. Delega o evento validado para a máquina de estados da sessão
+            void session.handleMessage(parsed.data);
+          },
 
-          // 2. Valida o payload contra o contrato oficial (Zod)
-          const parsed = ClientMessageSchema.safeParse(raw);
-          if (!parsed.success) {
-            ws.send(
-              JSON.stringify({
-                type: "error",
-                code: "INVALID_MESSAGE",
-                message: parsed.error.issues
-                  .map(
-                    (issue) =>
-                      `${issue.path.join(".") || "root"}: ${issue.message}`,
-                  )
-                  .join("; "),
-              } satisfies ServerMessage),
-            );
-            return;
-          }
-
-          // 3. Delega o evento validado para a máquina de estados da sessão
-          void session.handleMessage(parsed.data);
-        },
-
-        onClose() {
-          session?.dispose();
-          session = null;
-        },
-      };
-    }),
-  );
+          onClose() {
+            session?.dispose();
+            session = null;
+          },
+        };
+      }),
+    );
+  }
 
   return app;
+}
+
+function renderOAuthResultPage(opts: {
+  ok: boolean;
+  title: string;
+  badge: string;
+  detail: string;
+  subtitle?: string;
+  voiceUrl?: string;
+}): string {
+  const accent = opts.ok ? "#34d399" : "#fb7185";
+  const accentSoft = opts.ok ? "rgba(52, 211, 153, 0.14)" : "rgba(251, 113, 133, 0.14)";
+  const accentBorder = opts.ok ? "rgba(52, 211, 153, 0.36)" : "rgba(251, 113, 133, 0.36)";
+  const iconSvg = opts.ok
+    ? `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${accent}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`
+    : `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${accent}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/><circle cx="12" cy="12" r="10"/></svg>`;
+  const voiceHref = escapeHtml(opts.voiceUrl ?? "/voice");
+
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#000000" />
+  <title>Kiki • ${escapeHtml(opts.title)}</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(700px 360px at 50% -10%, rgba(255,255,255,0.06), transparent 65%), #000000;
+      color: #f4f4f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      padding: 28px 24px 24px;
+      border-radius: 22px;
+      background: rgba(16, 17, 22, 0.9);
+      border: 1px solid rgba(255,255,255,0.1);
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+      text-align: center;
+    }
+    .icon-ring {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 14px;
+      border-radius: 999px;
+      display: grid;
+      place-items: center;
+      background: ${accentSoft};
+      border: 1px solid ${accentBorder};
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      color: ${accent};
+      background: ${accentSoft};
+      border: 1px solid ${accentBorder};
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 8px; font-size: 19px; letter-spacing: -0.02em; }
+    p { margin: 0 0 10px; font-size: 13.5px; color: #d4d4d8; line-height: 1.5; }
+    .sub { font-size: 12.5px; color: #8b92a2; margin-bottom: 20px; }
+    .actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 18px; }
+    a {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background 0.15s ease;
+    }
+    .primary { background: #ffffff; color: #09090b; }
+    .primary:hover { background: #e4e4e7; }
+    .ghost { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #f4f4f5; }
+    .ghost:hover { background: rgba(255,255,255,0.12); }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="icon-ring">${iconSvg}</div>
+    <span class="badge">${escapeHtml(opts.badge)}</span>
+    <h1>${escapeHtml(opts.title)}</h1>
+    <p>${escapeHtml(opts.detail)}</p>
+    ${opts.subtitle ? `<p class="sub">${escapeHtml(opts.subtitle)}</p>` : ""}
+    <div class="actions">
+      <a class="primary" href="/">Voltar para a Kiki</a>
+      <a class="ghost" href="${voiceHref}">Central & Diagnóstico</a>
+    </div>
+  </main>
+</body>
+</html>`;
 }
