@@ -119,7 +119,7 @@ export const weatherTool: ToolDefinition<z.infer<typeof WeatherArgsSchema>> = {
       point = {
         latitude: ctx.location.latitude,
         longitude: ctx.location.longitude,
-        label: ctx.location.city ?? ctx.defaultCity ?? "sua localização atual",
+        label: ctx.location.city ?? "sua localização atual",
       };
     } else {
       const fallbackCity = ctx.defaultCity ?? "São Paulo";
