@@ -16,32 +16,41 @@ interface SpotifyTrack {
   id: string;
   uri: string;
   name: string;
+  type?: string;
   artists?: Array<{ name: string }>;
   album?: { name: string };
+  show?: { name: string };
 }
 
 interface SpotifyPlaylist {
   id: string;
   uri: string;
   name: string;
-  owner?: { display_name?: string };
+  collaborative?: boolean;
+  owner?: { id?: string; display_name?: string };
 }
 
-/** Traduz erros comuns da API do Spotify em mensagens claras para a Kiki falar. */
-async function assertSpotifyOk(res: Response, action: string): Promise<void> {
-  if (res.ok || res.status === 204) return;
-
-  const text = await res.text().catch(() => "");
-  if (res.status === 404 || text.includes("NO_ACTIVE_DEVICE")) {
+/** Traduz erros HTTP da API do Spotify em mensagens claras (reusável com texto já lido). */
+function throwSpotifyHttpError(
+  status: number,
+  text: string,
+  action: string,
+): never {
+  if (status === 404 || text.includes("NO_ACTIVE_DEVICE")) {
     throw new Error(
       "Nenhum dispositivo com o Spotify aberto ou ativo no momento. Peça ao Didi para abrir o Spotify no PC ou no celular.",
     );
   }
-  if (res.status === 403 && text.includes("PREMIUM_REQUIRED")) {
+  if (status === 403 && text.includes("PREMIUM_REQUIRED")) {
     throw new Error("Este comando exige conta Spotify Premium.");
   }
+  if (status === 403 && text.includes("VOLUME_CONTROL_DISALLOW")) {
+    throw new Error(
+      "O Spotify não permite alterar o volume remotamente nesse aparelho (como celulares). Peça ao Didi para usar os botões de volume do próprio aparelho.",
+    );
+  }
   if (
-    res.status === 403 &&
+    status === 403 &&
     (text.includes("Restriction violated") || text.includes("PLAYER_COMMAND_FAILED"))
   ) {
     throw new Error(
@@ -49,8 +58,15 @@ async function assertSpotifyOk(res: Response, action: string): Promise<void> {
     );
   }
   throw new Error(
-    `Spotify (${action}) erro HTTP ${res.status}: ${text.slice(0, 150)}`,
+    `Spotify (${action}) erro HTTP ${status}: ${text.slice(0, 150)}`,
   );
+}
+
+/** Traduz erros comuns da API do Spotify em mensagens claras para a Kiki falar. */
+async function assertSpotifyOk(res: Response, action: string): Promise<void> {
+  if (res.ok || res.status === 204) return;
+  const text = await res.text().catch(() => "");
+  throwSpotifyHttpError(res.status, text, action);
 }
 
 async function fetchDevices(
@@ -83,7 +99,8 @@ async function fetchUserPlaylists(
 
 /**
  * Localiza um dispositivo Spotify pelo nome parcial ou apelido em português
- * ("celular" -> Smartphone, "pc"/"computador"/"notebook" -> Computer, "tv" -> TV).
+ * ("celular" -> Smartphone, "pc"/"computador"/"notebook" -> Computer,
+ *  "tv" -> TV, "kiki"/"mesa"/"aqui" -> player embutido Kiki (Mesa)).
  */
 function findMatchingDevice(
   devices: SpotifyDevice[],
@@ -96,6 +113,15 @@ function findMatchingDevice(
     const typeNorm = normalizeText(d.type);
 
     if (
+      targetQuery.includes("kiki") ||
+      targetQuery.includes("mesa") ||
+      targetQuery.includes("navegador") ||
+      targetQuery === "aqui" ||
+      targetQuery.includes("voce")
+    ) {
+      return nameNorm.includes("kiki");
+    }
+    if (
       targetQuery.includes("celular") ||
       targetQuery.includes("telefone") ||
       targetQuery.includes("phone") ||
@@ -106,9 +132,15 @@ function findMatchingDevice(
     if (
       targetQuery.includes("pc") ||
       targetQuery.includes("computador") ||
-      targetQuery.includes("notebook")
+      targetQuery.includes("notebook") ||
+      targetQuery.includes("laptop") ||
+      targetQuery.includes("predator") ||
+      /\bnote\b/.test(targetQuery)
     ) {
-      return typeNorm === "computer" || nameNorm.includes(targetQuery);
+      return (
+        (typeNorm === "computer" && !nameNorm.includes("kiki")) ||
+        (!nameNorm.includes("kiki") && nameNorm.includes(targetQuery))
+      );
     }
     if (targetQuery.includes("tv") || targetQuery.includes("televisao")) {
       return typeNorm === "tv" || nameNorm.includes(targetQuery);
@@ -123,12 +155,59 @@ function appendDeviceId(url: string, deviceId: string): string {
 }
 
 /**
+ * Envia comando para um dispositivo específico, fazendo transferência explícita
+ * (`PUT /me/player`) e reenvio caso um player inativo (ex.: Web Playback SDK "Kiki (Mesa)")
+ * recuse o primeiro comando direto.
+ */
+async function sendToDeviceWithTransferRetry(params: {
+  device: SpotifyDevice;
+  token: string;
+  url: string;
+  method: "PUT" | "POST";
+  headers: Record<string, string>;
+  payload?: string;
+  fetchImpl: typeof fetch;
+  signal: AbortSignal;
+  action: string;
+}): Promise<void> {
+  const targetedUrl = appendDeviceId(params.url, params.device.id!);
+  let res = await params.fetchImpl(targetedUrl, {
+    method: params.method,
+    headers: params.headers,
+    ...(params.payload ? { body: params.payload } : {}),
+    signal: params.signal,
+  });
+
+  if (!res.ok && res.status !== 204 && !params.device.is_active) {
+    const transferRes = await params.fetchImpl(`${SPOTIFY_API_BASE}/me/player`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${params.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ device_ids: [params.device.id!], play: false }),
+      signal: params.signal,
+    });
+    if (transferRes.ok || transferRes.status === 204) {
+      res = await params.fetchImpl(targetedUrl, {
+        method: params.method,
+        headers: params.headers,
+        ...(params.payload ? { body: params.payload } : {}),
+        signal: params.signal,
+      });
+    }
+  }
+
+  await assertSpotifyOk(res, params.action);
+}
+
+/**
  * Executa qualquer comando do player Spotify (`/me/player/play`, `pause`, `next`,
  * `previous`, `volume`, `shuffle`, `repeat`, `queue`) com suporte a:
- * 1. `deviceName` explícito (ex.: "celular" ou "PC"): envia direto pro aparelho pedido
+ * 1. `deviceName` explícito (ex.: "celular", "PC" ou "Kiki"): envia direto pro aparelho pedido
  *    e, se não estiver disponível, avisa para abrir o Spotify lá em vez de mexer em outro;
  * 2. Sem `deviceName`: tenta no dispositivo ativo padrão e faz fallback automático para o
- *    primeiro dispositivo disponível se o Spotify responder `404 / NO_ACTIVE_DEVICE`.
+ *    dispositivo externo disponível ou "Kiki (Mesa)" se responder `404 / NO_ACTIVE_DEVICE`.
  */
 async function executePlayerCommandWithDeviceFallback(params: {
   token: string;
@@ -164,20 +243,21 @@ async function executePlayerCommandWithDeviceFallback(params: {
       );
     }
 
-    const targetedRes = await params.fetchImpl(
-      appendDeviceId(params.url, matched.id),
-      {
-        method: params.method,
-        headers,
-        ...(payload ? { body: payload } : {}),
-        signal: params.signal,
-      },
-    );
-    await assertSpotifyOk(targetedRes, params.action);
+    await sendToDeviceWithTransferRetry({
+      device: matched,
+      token: params.token,
+      url: params.url,
+      method: params.method,
+      headers,
+      payload,
+      fetchImpl: params.fetchImpl,
+      signal: params.signal,
+      action: params.action,
+    });
     return { deviceName: matched.name };
   }
 
-  // Caso 2: comportamento padrão (dispositivo ativo ou fallback pro 1º disponível)
+  // Caso 2: comportamento padrão (dispositivo ativo ou fallback pro externo / Kiki (Mesa))
   const firstRes = await params.fetchImpl(params.url, {
     method: params.method,
     headers,
@@ -196,21 +276,27 @@ async function executePlayerCommandWithDeviceFallback(params: {
       params.fetchImpl,
       params.signal,
     );
+    // Fallback inteligente:
+    // 1. Dispositivo já ativo (se houver);
+    // 2. Dispositivo externo (PC/celular/TV) se estiver aberto;
+    // 3. Player embutido "Kiki (Mesa)" quando nenhum outro dispositivo estiver online!
     const available =
       devices.find((d) => d.is_active && d.id) ??
+      devices.find((d) => Boolean(d.id) && !normalizeText(d.name).includes("kiki")) ??
       devices.find((d) => Boolean(d.id));
 
     if (available?.id) {
-      const retryRes = await params.fetchImpl(
-        appendDeviceId(params.url, available.id),
-        {
-          method: params.method,
-          headers,
-          ...(payload ? { body: payload } : {}),
-          signal: params.signal,
-        },
-      );
-      await assertSpotifyOk(retryRes, params.action);
+      await sendToDeviceWithTransferRetry({
+        device: available,
+        token: params.token,
+        url: params.url,
+        method: params.method,
+        headers,
+        payload,
+        fetchImpl: params.fetchImpl,
+        signal: params.signal,
+        action: params.action,
+      });
       return { deviceName: available.name };
     }
 
@@ -219,19 +305,7 @@ async function executePlayerCommandWithDeviceFallback(params: {
     );
   }
 
-  if (
-    firstRes.status === 403 &&
-    (firstErr.includes("Restriction violated") ||
-      firstErr.includes("PLAYER_COMMAND_FAILED"))
-  ) {
-    throw new Error(
-      "O Spotify recusou o comando no estado atual (pode estar pausado, sem próxima música na fila, ou o app no celular entrou em suspensão em segundo plano). Peça ao Didi para abrir o Spotify e tentar de novo.",
-    );
-  }
-
-  throw new Error(
-    `Spotify (${params.action}) erro HTTP ${firstRes.status}: ${firstErr.slice(0, 150)}`,
-  );
+  throwSpotifyHttpError(firstRes.status, firstErr, params.action);
 }
 
 function normalizeText(value: string): string {
@@ -298,7 +372,7 @@ export function createSpotifyTools(
       const token = await auth.getAccessToken(ctx.signal);
 
       const [playerRes, devices] = await Promise.all([
-        fetchImpl(`${SPOTIFY_API_BASE}/me/player`, {
+        fetchImpl(`${SPOTIFY_API_BASE}/me/player?additional_types=track,episode`, {
           headers: { Authorization: `Bearer ${token}` },
           signal: ctx.signal,
         }),
@@ -329,8 +403,12 @@ export function createSpotifyTools(
       const item = data.item;
       return JSON.stringify({
         isPlaying: Boolean(data.is_playing),
+        itemType: item?.type ?? "track",
         track: item?.name ?? null,
-        artists: item?.artists?.map((a) => a.name).join(", ") ?? null,
+        artists:
+          item?.artists?.map((a) => a.name).join(", ") ??
+          item?.show?.name ??
+          null,
         album: item?.album?.name ?? null,
         device: data.device?.name ?? null,
         volumePercent: data.device?.volume_percent ?? null,
@@ -378,7 +456,7 @@ export function createSpotifyTools(
         deviceName: {
           type: "string",
           description:
-            "Dispositivo específico opcional pedido pelo usuário (ex.: 'PC', 'celular', 'notebook', 'TV'). Funciona em play, pause, next, previous, volume, shuffle, repeat e transfer_device. Omita se o usuário não especificou o aparelho.",
+            "Dispositivo específico opcional pedido pelo usuário (ex.: 'PC', 'celular', 'Kiki', 'TV'). Considere 'PC', 'computador', 'notebook' e 'laptop' como o mesmo aparelho (passe 'PC'). IMPORTANTE: a própria Kiki é um player Spotify ('Kiki (Mesa)'); se o usuário disser 'na Kiki', 'aqui', 'na mesa' ou 'em você', preencha deviceName='Kiki'. Omita apenas se ele não especificou o aparelho.",
         },
       },
       required: ["action"],
@@ -522,7 +600,7 @@ export function createSpotifyTools(
 
         case "like_current": {
           const curRes = await fetchImpl(
-            `${SPOTIFY_API_BASE}/me/player/currently-playing`,
+            `${SPOTIFY_API_BASE}/me/player/currently-playing?additional_types=track,episode`,
             { headers, signal: ctx.signal },
           );
           if (curRes.status === 204) {
@@ -530,6 +608,11 @@ export function createSpotifyTools(
           }
           await assertSpotifyOk(curRes, "currently_playing");
           const cur = (await curRes.json()) as { item?: SpotifyTrack | null };
+          if (cur.item?.type === "episode") {
+            throw new Error(
+              "O que está tocando agora é um episódio de podcast, não uma música para salvar nos favoritos.",
+            );
+          }
           if (!cur.item?.id) {
             throw new Error("Não encontrei a faixa atual para curtir.");
           }
@@ -584,7 +667,7 @@ export function createSpotifyTools(
   const playSearchTool: ToolDefinition<z.infer<typeof PlaySearchArgsSchema>> = {
     name: "spotify_play_search",
     description:
-      "Busca e toca no Spotify uma música, artista, álbum ou playlist (priorizando as playlists pessoais do Didi). Use queue=true para apenas colocar a música na fila sem interromper a atual.",
+      "Busca e toca no Spotify uma música, artista, álbum ou playlist (priorizando as playlists pessoais do Didi). Use queue=true para colocar na fila. IMPORTANTE: se o usuário disser 'toca X na Kiki', 'toca X aqui' ou 'toca X no celular', coloque apenas 'X' em query e passe o aparelho em deviceName ('Kiki', 'celular', 'PC').",
     activity: "controlling_music",
     jsonSchema: {
       type: "object",
@@ -592,7 +675,7 @@ export function createSpotifyTools(
         query: {
           type: "string",
           description:
-            "Nome da música, artista, álbum ou playlist (ex.: 'Linkin Park', 'treino', 'Bohemian Rhapsody').",
+            "Apenas o nome da música, artista, álbum ou playlist (ex.: 'Linkin Park', 'treino', 'Bohemian Rhapsody'), SEM o nome do dispositivo.",
         },
         type: {
           type: "string",
@@ -607,7 +690,7 @@ export function createSpotifyTools(
         deviceName: {
           type: "string",
           description:
-            "Dispositivo específico opcional pedido pelo usuário (ex.: 'celular', 'PC', 'notebook', 'TV'). Omita se ele não especificou onde tocar.",
+            "Dispositivo específico opcional pedido pelo usuário ('Kiki', 'celular', 'PC', 'TV'). Considere 'PC', 'computador', 'notebook' e 'laptop' como o mesmo aparelho (passe 'PC'). Se ele disser 'na Kiki', 'aqui', 'na mesa' ou 'em você', passe 'Kiki'. Omita apenas se ele não especificou onde tocar.",
         },
       },
       required: ["query"],
@@ -784,9 +867,17 @@ export function createSpotifyTools(
       }
 
       const queryNorm = normalizeText(args.playlistName);
-      const target = playlists.find((p) =>
+      const myUserId = auth.getStatus().userId;
+      // Prioriza playlists que o próprio Didi pode editar (dono ou colaborativa)
+      const matchingPlaylists = playlists.filter((p) =>
         normalizeText(p.name).includes(queryNorm),
       );
+      const target =
+        (myUserId
+          ? matchingPlaylists.find(
+              (p) => p.owner?.id === myUserId || p.collaborative === true,
+            )
+          : undefined) ?? matchingPlaylists[0];
       if (!target) {
         throw new Error(
           `Não encontrei nenhuma playlist sua com o nome "${args.playlistName}".`,

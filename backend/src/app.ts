@@ -247,9 +247,50 @@ export function registerRoutes(
 
   app.get("/auth/spotify/status", (c) => {
     if (!spotifyAuth) {
-      return c.json({ configured: false, connected: false });
+      return c.json({
+        configured: false,
+        connected: false,
+        hasStreamingScope: false,
+      });
     }
     return c.json(spotifyAuth.getStatus());
+  });
+
+  // Fornece access_token renovado para o Spotify Web Playback SDK ("Kiki (Mesa)")
+  app.get("/auth/spotify/player-token", async (c) => {
+    if (!spotifyAuth || !spotifyAuth.isConfigured()) {
+      return c.json({ error: "Spotify OAuth não configurado." }, 503);
+    }
+
+    const status = spotifyAuth.getStatus();
+    if (!status.connected) {
+      return c.json({ error: "Spotify ainda não conectado." }, 401);
+    }
+    if (!status.hasStreamingScope) {
+      return c.json(
+        {
+          error: "RECONNECT_REQUIRED",
+          message:
+            "Clique em Reconectar Spotify para liberar o player integrado da Kiki (escopo streaming).",
+        },
+        403,
+      );
+    }
+
+    try {
+      const accessToken = await spotifyAuth.getAccessToken();
+      return c.json(
+        { accessToken, deviceName: "Kiki (Mesa)" },
+        200,
+        { "Cache-Control": "no-store" },
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Erro ao obter token para o player Spotify.";
+      return c.json({ error: msg }, 502);
+    }
   });
 
   app.get("/auth/spotify/start", (c) => {

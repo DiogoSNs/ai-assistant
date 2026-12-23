@@ -1,5 +1,8 @@
+import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { registerRoutes } from "../src/app.js";
 import {
+  SPOTIFY_OAUTH_SCOPES,
   SpotifyAuthManager,
   type SpotifyTokenStore,
   type StoredSpotifyToken,
@@ -111,7 +114,7 @@ describe("Ferramentas Spotify Premium (Bloco 3C)", () => {
   it("consulta música atual, curte faixa e transfere dispositivo para celular", async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/me/player") && !init?.method) {
+      if (url.includes("/me/player?") && !init?.method) {
         return jsonRes({
           is_playing: true,
           shuffle_state: false,
@@ -355,6 +358,181 @@ describe("Ferramentas Spotify Premium (Bloco 3C)", () => {
     await expect(
       control.execute({ action: "previous" }, ctx),
     ).rejects.toThrow(/suspensão em segundo plano/i);
+  });
+
+  it("prioriza dispositivo externo no fallback e cai na Kiki (Mesa) quando só ela está online, além de aceitar deviceName='Kiki'", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/me/player/play") && init?.method === "PUT") {
+        return jsonRes({ error: { reason: "NO_ACTIVE_DEVICE" } }, 404);
+      }
+      if (url.includes("/me/player/devices")) {
+        return jsonRes({
+          devices: [
+            { id: "kiki-web-1", name: "Kiki (Mesa)", type: "Computer", is_active: false },
+          ],
+        });
+      }
+      if (
+        url.includes("/me/player/play?device_id=kiki-web-1") &&
+        init?.method === "PUT"
+      ) {
+        return jsonRes(null, 204);
+      }
+      return jsonRes({}, 404);
+    });
+
+    const [, control] = createSpotifyTools(makeConnectedAuth(), fetchMock);
+
+    // Sem nenhum outro dispositivo aberto -> fallback automático para Kiki (Mesa)
+    const autoOut = JSON.parse(await control.execute({ action: "play" }, ctx));
+    expect(autoOut.ok).toBe(true);
+    expect(autoOut.device).toBe("Kiki (Mesa)");
+
+    // Pedindo explicitamente "na Kiki" -> seleciona Kiki (Mesa)
+    const explicitOut = JSON.parse(
+      await control.execute({ action: "play", deviceName: "Kiki" }, ctx),
+    );
+    expect(explicitOut.ok).toBe(true);
+    expect(explicitOut.device).toBe("Kiki (Mesa)");
+  });
+
+  it("trata computador, notebook, laptop e PC como o mesmo dispositivo (sem confundir com Kiki)", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/me/player/devices")) {
+        return jsonRes({
+          devices: [
+            { id: "kiki-web-1", name: "Kiki (Mesa)", type: "Computer", is_active: false },
+            { id: "pc-predator", name: "DESKTOP-HELIOS", type: "Computer", is_active: false },
+          ],
+        });
+      }
+      if (
+        url.includes("/me/player/play?device_id=pc-predator") &&
+        init?.method === "PUT"
+      ) {
+        return jsonRes(null, 204);
+      }
+      return jsonRes({}, 404);
+    });
+
+    const [, control] = createSpotifyTools(makeConnectedAuth(), fetchMock);
+
+    for (const alias of ["computador", "notebook", "laptop", "PC", "note"]) {
+      const out = JSON.parse(
+        await control.execute({ action: "play", deviceName: alias }, ctx),
+      );
+      expect(out.ok).toBe(true);
+      expect(out.device).toBe("DESKTOP-HELIOS");
+    }
+  });
+
+  it("expõe /auth/spotify/player-token exigindo escopo streaming para o Web Playback SDK", async () => {
+    expect(SPOTIFY_OAUTH_SCOPES).toContain("streaming");
+
+    const dummyUpgrade = (() => async (_c: unknown, next: () => Promise<void>) =>
+      next()) as unknown as Parameters<typeof registerRoutes>[1]["upgradeWebSocket"];
+
+    // 1. Token antigo sem escopo streaming -> HTTP 403 RECONNECT_REQUIRED
+    const authOld = new SpotifyAuthManager({
+      clientId: "id",
+      clientSecret: "sec",
+      store: createMemorySpotifyStore({
+        displayName: "Didi",
+        userId: "didi",
+        accessToken: "tok-old",
+        refreshToken: "ref-old",
+        expiresAt: Date.now() + 600_000,
+        scopes: ["user-modify-playback-state"],
+      }),
+    });
+    const appOld = registerRoutes(new Hono(), {
+      upgradeWebSocket: dummyUpgrade,
+      spotifyAuth: authOld,
+    });
+    const res403 = await appOld.request("/auth/spotify/player-token");
+    expect(res403.status).toBe(403);
+    expect((await res403.json()).error).toBe("RECONNECT_REQUIRED");
+
+    // 2. Token com escopo streaming -> HTTP 200 com accessToken e Kiki (Mesa)
+    const authOk = new SpotifyAuthManager({
+      clientId: "id",
+      clientSecret: "sec",
+      store: createMemorySpotifyStore({
+        displayName: "Didi",
+        userId: "didi",
+        accessToken: "tok-stream",
+        refreshToken: "ref-stream",
+        expiresAt: Date.now() + 600_000,
+        scopes: [...SPOTIFY_OAUTH_SCOPES],
+      }),
+    });
+    const appOk = registerRoutes(new Hono(), {
+      upgradeWebSocket: dummyUpgrade,
+      spotifyAuth: authOk,
+    });
+    const res200 = await appOk.request("/auth/spotify/player-token");
+    expect(res200.status).toBe(200);
+    expect(await res200.json()).toEqual({
+      accessToken: "tok-stream",
+      deviceName: "Kiki (Mesa)",
+    });
+  });
+
+  it("prioriza playlist editável do próprio dono e traduz VOLUME_CONTROL_DISALLOW no celular", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/me/player/currently-playing")) {
+        return jsonRes({
+          item: { id: "trk-5", uri: "spotify:track:trk-5", name: "Papercut" },
+        });
+      }
+      if (url.includes("/me/playlists")) {
+        return jsonRes({
+          items: [
+            {
+              id: "pl-spotify-readonly",
+              uri: "spotify:playlist:pl-spotify-readonly",
+              name: "Treino Spotify Oficial",
+              collaborative: false,
+              owner: { id: "spotify" },
+            },
+            {
+              id: "pl-didi-own",
+              uri: "spotify:playlist:pl-didi-own",
+              name: "Treino do Didi",
+              collaborative: false,
+              owner: { id: "didi123" },
+            },
+          ],
+        });
+      }
+      if (url.includes("/playlists/pl-didi-own/tracks") && init?.method === "POST") {
+        return jsonRes({ snapshot_id: "snap-2" }, 201);
+      }
+      if (url.includes("/me/player/volume")) {
+        return jsonRes(
+          { error: { status: 403, reason: "VOLUME_CONTROL_DISALLOW" } },
+          403,
+        );
+      }
+      return jsonRes({}, 404);
+    });
+
+    const [, control, , addToPlaylist] = createSpotifyTools(
+      makeConnectedAuth(),
+      fetchMock,
+    );
+
+    const added = JSON.parse(
+      await addToPlaylist.execute({ playlistName: "treino" }, ctx),
+    );
+    expect(added.playlist).toBe("Treino do Didi");
+
+    await expect(
+      control.execute({ action: "volume", volumePercent: 80 }, ctx),
+    ).rejects.toThrow(/não permite alterar o volume remotamente/i);
   });
 });
 

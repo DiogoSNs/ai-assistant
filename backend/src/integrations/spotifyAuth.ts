@@ -8,11 +8,15 @@ import { dirname, resolve } from "node:path";
 
 /**
  * Escopos necessários para todos os comandos da Kiki no Spotify:
+ * - `streaming`, `user-read-email`, `user-read-private`: exigidos pelo Web Playback SDK ("Kiki (Mesa)");
  * - leitura e controle do player/dispositivos;
  * - leitura de playlists pessoais e adição de músicas em playlists;
  * - salvar (curtir) faixas nos favoritos.
  */
 export const SPOTIFY_OAUTH_SCOPES = [
+  "streaming",
+  "user-read-email",
+  "user-read-private",
   "user-read-playback-state",
   "user-modify-playback-state",
   "user-read-currently-playing",
@@ -109,14 +113,18 @@ export class SpotifyAuthManager {
   public getStatus(): {
     configured: boolean;
     connected: boolean;
+    hasStreamingScope: boolean;
     displayName?: string;
+    userId?: string;
     redirectUri: string;
   } {
     const token = this.store.load();
     return {
       configured: this.isConfigured(),
       connected: Boolean(token?.refreshToken),
+      hasStreamingScope: Boolean(token?.scopes?.includes("streaming")),
       displayName: token?.displayName,
+      userId: token?.userId,
       redirectUri: this.redirectUri,
     };
   }
