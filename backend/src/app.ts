@@ -429,6 +429,7 @@ export function registerRoutes(
       const token = await spotifyAuth.getAccessToken();
       const res = await fetch("https://api.spotify.com/v1/me/player", {
         headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(6_000),
       });
       if (res.status === 204 || !res.ok) {
         return c.json({ connected: true, isPlaying: false }, 200, {
