@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import { z } from "zod";
 import type { BrainService } from "./brain/brainService.js";
+import type { GoogleAuthManager } from "./integrations/googleAuth.js";
 import {
   ClientMessageSchema,
   PROTOCOL_VERSION,
@@ -34,6 +35,8 @@ export interface RegisterRoutesOptions {
   defaultVoice?: string;
   /** HTML (ou função que lê o HTML) da página local de teste de voz (/voice). */
   voiceTestHtml?: string | (() => string | undefined);
+  /** Gerenciador opcional de OAuth 2.0 do Google (Agenda, Gmail, Tasks). */
+  googleAuth?: GoogleAuthManager;
 }
 
 const TtsPreviewBodySchema = z.object({
@@ -64,6 +67,7 @@ export function registerRoutes(
     tts,
     defaultVoice,
     voiceTestHtml,
+    googleAuth,
   }: RegisterRoutesOptions,
 ): Hono {
   // Endpoint simples de monitoramento e verificação de saúde do serviço
@@ -132,6 +136,83 @@ export function registerRoutes(
       return html ? c.html(html) : c.text("voice.html não encontrado.", 404);
     });
   }
+
+  // ==========================================================================
+  // Rotas OAuth 2.0 Multi-Contas do Google (Bloco 3B: Agenda, Gmail e Tasks)
+  // ==========================================================================
+
+  app.get("/auth/google/status", (c) => {
+    if (!googleAuth) {
+      return c.json({ configured: false, accounts: [] });
+    }
+    return c.json({
+      configured: googleAuth.isConfigured(),
+      accounts: googleAuth.listConnectedAccounts(),
+    });
+  });
+
+  app.get("/auth/google/start", (c) => {
+    if (!googleAuth || !googleAuth.isConfigured()) {
+      return c.html(
+        `<html><body style="font-family:system-ui;background:#0f1117;color:#eee;padding:32px;">
+          <h2>Google OAuth ainda não configurado</h2>
+          <p>Preencha <code>GOOGLE_OAUTH_CLIENT_ID</code> e <code>GOOGLE_OAUTH_CLIENT_SECRET</code> no arquivo <code>backend/.env</code> e reinicie o servidor.</p>
+          <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
+        </body></html>`,
+        503,
+      );
+    }
+
+    const account = c.req.query("account") ?? "pessoal";
+    const authUrl = googleAuth.createAuthorizationUrl(account);
+    return c.redirect(authUrl);
+  });
+
+  app.get("/auth/google/callback", async (c) => {
+    if (!googleAuth) {
+      return c.text("Google OAuth não habilitado.", 503);
+    }
+
+    const errorParam = c.req.query("error");
+    if (errorParam) {
+      return c.html(
+        `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
+          <h2>Autorização cancelada</h2>
+          <p>O Google retornou: <code>${errorParam}</code></p>
+          <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
+        </body></html>`,
+        400,
+      );
+    }
+
+    const code = c.req.query("code");
+    const state = c.req.query("state");
+    if (!code || !state) {
+      return c.text("Parâmetros code/state ausentes no callback OAuth.", 400);
+    }
+
+    try {
+      const linked = await googleAuth.handleCallback(code, state);
+      return c.html(
+        `<html><body style="font-family:system-ui;background:#0f1117;color:#e6ebf5;padding:32px;">
+          <h2 style="color:#86efac;">Conta Google conectada com sucesso!</h2>
+          <p>Perfil: <strong>${linked.account}</strong> (${linked.email ?? "e-mail conectado"})</p>
+          <p>A Kiki agora tem acesso à sua <strong>Google Agenda</strong>, <strong>Google Tasks</strong> e <strong>Gmail (somente leitura)</strong>.</p>
+          <p><a href="/voice" style="color:#8b7bff;font-weight:600;">Voltar para o Voice Studio</a></p>
+        </body></html>`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro ao concluir OAuth.";
+      return c.html(
+        `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
+          <h2>Erro ao conectar conta Google</h2>
+          <p>${msg}</p>
+          <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
+        </body></html>`,
+        500,
+      );
+    }
+  });
 
   // Canal principal em tempo real entre o Corpo (simulador/ESP32) e o Cérebro
   app.get(

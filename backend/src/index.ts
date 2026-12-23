@@ -6,6 +6,7 @@ import { createNodeWebSocket } from "@hono/node-ws";
 import { registerRoutes } from "./app.js";
 import { BrainService } from "./brain/brainService.js";
 import {
+  createGoogleAuthFromEnv,
   createRouterFromEnv,
   createToolsFromEnv,
   createVoiceProvidersFromEnv,
@@ -26,7 +27,8 @@ const PORT = Number(process.env.PORT ?? 3001);
 const profile = loadUserProfile();
 const { router, activeProviders } = createRouterFromEnv();
 const { stt, tts, defaultVoice } = createVoiceProvidersFromEnv();
-const { tools, activeTools } = createToolsFromEnv();
+const googleAuth = createGoogleAuthFromEnv();
+const { tools, activeTools } = createToolsFromEnv(process.env, googleAuth);
 
 const voiceHtmlPath = resolve(process.cwd(), "public", "voice.html");
 const getVoiceTestHtml = () => {
@@ -47,6 +49,7 @@ registerRoutes(app, {
   tts,
   defaultVoice,
   voiceTestHtml: getVoiceTestHtml,
+  googleAuth,
 });
 
 const server = serve(
@@ -55,11 +58,17 @@ const server = serve(
     port: PORT,
   },
   (info) => {
+    const linked = googleAuth
+      .listConnectedAccounts()
+      .map((a) => `${a.account}(${a.email ?? "ok"})`);
     console.log(`[brain] Kiki rodando em http://localhost:${info.port}`);
-    console.log(`[brain] Painel de voz (Etapa 2): http://localhost:${info.port}/voice`);
+    console.log(`[brain] Painel de voz: http://localhost:${info.port}/voice`);
     console.log(`[brain] WebSocket disponível em ws://localhost:${info.port}/ws`);
     console.log(`[brain] Provedores de IA: ${activeProviders.join(" -> ")}`);
-    console.log(`[brain] Ferramentas ativas (Etapa 3A): ${activeTools.join(", ")}`);
+    console.log(`[brain] Ferramentas ativas (3A+3B): ${activeTools.join(", ")}`);
+    console.log(
+      `[brain] Google OAuth: ${googleAuth.isConfigured() ? (linked.length > 0 ? linked.join(", ") : "configurado (nenhuma conta conectada ainda)") : "aguardando CLIENT_ID/SECRET no .env"}`,
+    );
     console.log(
       `[brain] Voz: STT=${stt?.name ?? "desligado"} | TTS=${tts?.name ?? "fallback navegador"} (${defaultVoice})`,
     );

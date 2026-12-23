@@ -10,7 +10,11 @@ import { GeminiProvider } from "../brain/providers/geminiProvider.js";
 import { GroqProvider } from "../brain/providers/groqProvider.js";
 import { MockLLMProvider } from "../brain/providers/mockProvider.js";
 import type { LLMProvider } from "../brain/types.js";
+import { GoogleAuthManager } from "../integrations/googleAuth.js";
 import { dateTimeTool } from "../tools/dateTimeTool.js";
+import { createGoogleCalendarTools } from "../tools/google/calendarTools.js";
+import { createGmailReadTool } from "../tools/google/gmailTools.js";
+import { createGoogleTasksTools } from "../tools/google/tasksTools.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { timerTool } from "../tools/timerTool.js";
 import { weatherTool } from "../tools/weatherTool.js";
@@ -157,14 +161,26 @@ export function createVoiceProvidersFromEnv(
   return { stt, tts, defaultVoice };
 }
 
+/** Cria o gerenciador OAuth 2.0 multi-contas do Google a partir do `.env`. */
+export function createGoogleAuthFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): GoogleAuthManager {
+  return new GoogleAuthManager({
+    clientId: env.GOOGLE_OAUTH_CLIENT_ID,
+    clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+    redirectUri: env.GOOGLE_OAUTH_REDIRECT_URI,
+  });
+}
+
 /**
- * Monta o catálogo de ferramentas da Kiki (Etapa 3A).
- * - Data/Hora (local)
- * - Clima (Open-Meteo, grátis sem chave)
- * - Busca na Web (Tavily se TAVILY_API_KEY existir -> fallback automático Gemini Search)
- * - Timer / Lembrete rápido
+ * Monta o catálogo de ferramentas da Kiki (Etapa 3A + 3B).
+ * - 3A: Data/Hora, Clima (Open-Meteo), Busca Web (Tavily -> Gemini) e Timer
+ * - 3B: Google Agenda (ler/criar), Gmail (somente leitura) e Google Tasks (ler/criar)
  */
-export function createToolsFromEnv(env: NodeJS.ProcessEnv = process.env): {
+export function createToolsFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  googleAuth?: GoogleAuthManager,
+): {
   tools: ToolRegistry;
   activeTools: string[];
 } {
@@ -179,6 +195,17 @@ export function createToolsFromEnv(env: NodeJS.ProcessEnv = process.env): {
     }),
   );
   tools.register(timerTool);
+
+  if (googleAuth) {
+    const [listEvents, createEvent] = createGoogleCalendarTools(googleAuth);
+    const gmailRead = createGmailReadTool(googleAuth);
+    const [listTasks, createTask] = createGoogleTasksTools(googleAuth);
+    tools.register(listEvents);
+    tools.register(createEvent);
+    tools.register(gmailRead);
+    tools.register(listTasks);
+    tools.register(createTask);
+  }
 
   return {
     tools,

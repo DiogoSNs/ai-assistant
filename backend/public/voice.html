@@ -519,6 +519,21 @@
             <button id="btn-preview-voice" class="primary">Testar voz</button>
           </div>
         </section>
+
+        <!-- Contas Google (Bloco 3B: Agenda, Gmail somente leitura e Tasks) -->
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">Contas Google (Bloco 3B)</h2>
+            <span id="lbl-google-status" class="card-sub">verificando...</span>
+          </div>
+          <div class="btn-grid">
+            <button id="btn-google-pessoal" type="button">Conectar Pessoal</button>
+            <button id="btn-google-faculdade" type="button">Conectar Faculdade</button>
+          </div>
+          <p id="lbl-google-accounts" class="hint" style="margin-top:10px;">
+            Agenda (ler/criar), Google Tasks (ler/criar) e Gmail (somente leitura).
+          </p>
+        </section>
       </div>
 
       <!-- Coluna Direita: Conversa + Log Técnico -->
@@ -580,6 +595,10 @@
     const btnInterrupt = $("btn-interrupt");
     const btnSleep = $("btn-sleep");
     const btnLocation = $("btn-location");
+    const lblGoogleStatus = $("lbl-google-status");
+    const lblGoogleAccounts = $("lbl-google-accounts");
+    const btnGooglePessoal = $("btn-google-pessoal");
+    const btnGoogleFaculdade = $("btn-google-faculdade");
 
     const voiceSelect = $("voice-select");
     const previewMode = $("preview-mode");
@@ -1384,7 +1403,41 @@
       }
     });
 
+    async function refreshGoogleStatus() {
+      try {
+        const res = await fetch("/auth/google/status");
+        const data = await res.json();
+        if (!data.configured) {
+          lblGoogleStatus.textContent = "aguardando .env";
+          btnGooglePessoal.disabled = true;
+          btnGoogleFaculdade.disabled = true;
+          lblGoogleAccounts.textContent =
+            "Configure GOOGLE_OAUTH_CLIENT_ID e GOOGLE_OAUTH_CLIENT_SECRET no backend/.env para conectar.";
+          return;
+        }
+        btnGooglePessoal.disabled = false;
+        btnGoogleFaculdade.disabled = false;
+        const list = data.accounts || [];
+        lblGoogleStatus.textContent =
+          list.length > 0 ? `${list.length} conectada(s)` : "pronto para conectar";
+        lblGoogleAccounts.textContent =
+          list.length > 0
+            ? "Conectadas: " + list.map((a) => `${a.account} (${a.email || "ok"})`).join(" • ")
+            : "Nenhuma conta conectada ainda. Clique acima para autorizar Pessoal e/ou Faculdade.";
+      } catch {
+        lblGoogleStatus.textContent = "erro ao checar";
+      }
+    }
+
+    btnGooglePessoal.addEventListener("click", () => {
+      window.location.href = "/auth/google/start?account=pessoal";
+    });
+    btnGoogleFaculdade.addEventListener("click", () => {
+      window.location.href = "/auth/google/start?account=faculdade";
+    });
+
     connectWs();
+    refreshGoogleStatus();
   </script>
 </body>
 </html>
