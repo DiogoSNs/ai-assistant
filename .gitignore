@@ -7,5 +7,6 @@ backend/data/google-tokens.json
 backend/data/spotify-tokens.json
 backend/data/notes.json
 backend/data/tts-usage.json
+backend/data/virtual-home.json
 *.log
 .DS_Store
