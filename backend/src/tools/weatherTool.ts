@@ -91,7 +91,7 @@ async function geocodeCity(
  * Cascata de localização:
  * 1. Cidade informada explicitamente na pergunta (ex.: "vai chover em Londrina?");
  * 2. Coordenadas atuais enviadas pelo dispositivo (navegador ou Cloudflare `request.cf`);
- * 3. Cidade padrão do perfil do usuário (ex.: "Apucarana, Paraná").
+ * 3. Cidade padrão do perfil do usuário (carregada do profile.json local).
  */
 export const weatherTool: ToolDefinition<z.infer<typeof WeatherArgsSchema>> = {
   name: "get_weather",
@@ -122,7 +122,7 @@ export const weatherTool: ToolDefinition<z.infer<typeof WeatherArgsSchema>> = {
         label: ctx.location.city ?? ctx.defaultCity ?? "sua localização atual",
       };
     } else {
-      const fallbackCity = ctx.defaultCity ?? "Apucarana";
+      const fallbackCity = ctx.defaultCity ?? "São Paulo";
       point = await geocodeCity(fallbackCity, ctx.signal);
     }
 

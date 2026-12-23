@@ -1394,7 +1394,7 @@
         (err) => {
           btnLocation.disabled = false;
           btnLocation.textContent = "Usar minha localização atual (Clima)";
-          addLog(`Localização recusada (${err.message}); usando Apucarana do perfil.`, "log-sys");
+          addLog(`Localização recusada (${err.message}); usando cidade padrão do perfil.`, "log-sys");
         },
         { timeout: 8000 },
       );

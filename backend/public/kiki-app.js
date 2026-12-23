@@ -1381,6 +1381,44 @@
           if (currentAudio) currentAudio.volume = kikiVolume;
           break;
 
+        case "ui_config":
+          if (msg.frameMode === "round" || msg.frameMode === "fullscreen") {
+            const isRound = msg.frameMode === "round";
+            faceShell.classList.toggle("round-frame", isRound);
+            btnFrameToggle.classList.toggle("active", isRound);
+            btnFrameToggle.textContent = isRound ? "Tela Cheia OLED" : "Moldura Redonda";
+            setTimeout(() => face.resize(), 300);
+            face.resize();
+          }
+          if (
+            msg.visualMode === "hybrid" ||
+            msg.visualMode === "vector" ||
+            msg.visualMode === "mochi"
+          ) {
+            visualMode = msg.visualMode;
+            vmodeBtns.forEach((b) =>
+              b.classList.toggle("active", b.dataset.vmode === visualMode),
+            );
+            if (visualMode === "vector") {
+              hideMochiGif();
+              clearIdleGifTimer();
+            } else if (visualMode === "mochi" && currentState === "standby") {
+              triggerNextScaleReaction();
+            } else if (visualMode === "hybrid" && currentState === "standby") {
+              hideMochiGif();
+              scheduleIdleRandomGif();
+            }
+          }
+          if (typeof msg.subtitles === "boolean") {
+            subtitlesEnabled = msg.subtitles;
+            btnToggleSubtitles.classList.toggle("active", subtitlesEnabled);
+            btnToggleSubtitles.textContent = subtitlesEnabled
+              ? "Legendas: ON"
+              : "Legendas: OFF";
+            if (!subtitlesEnabled) subtitleBar.classList.remove("visible");
+          }
+          break;
+
         case "error":
           showSubtitle(`Aviso: ${msg.message}`, 4000);
           if (msg.code === "TTS_ERROR" && lastAssistantText) {

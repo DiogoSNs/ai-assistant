@@ -4,6 +4,7 @@ import { LLMRouter } from "../brain/llmRouter.js";
 import { MockLLMProvider } from "../brain/providers/mockProvider.js";
 import {
   PROTOCOL_VERSION,
+  type AiProviderPreference,
   type AssistantActivity,
   type AssistantMood,
   type AssistantState,
@@ -93,6 +94,7 @@ export class AssistantSession {
   public mood: AssistantMood = "neutral";
   public deviceId?: string;
   public voice: string;
+  public aiProviderPreference: AiProviderPreference = "auto";
   public audioEnabled = false;
   public volumePercent = 100;
   public previousVolumePercent?: number;
@@ -416,6 +418,76 @@ export class AssistantSession {
           this.emit({ type: "set_volume", volumePercent });
         },
         confirmation: this.confirmation,
+        preferredAiProvider: this.aiProviderPreference,
+        getSelfStatus: () => {
+          const quotaTts = this.tts as
+            | (TTSProvider & {
+                getCharsUsed?: () => number;
+                getMaxMonthlyChars?: () => number;
+              })
+            | undefined;
+          return {
+            aiProviderPreference: this.aiProviderPreference,
+            availableAiProviders: this.brain.getAvailableProviders(),
+            voice: this.voice,
+            availableVoices: KIKI_VOICES.map((v) => v.id),
+            volumePercent: this.volumePercent,
+            ...(quotaTts?.getCharsUsed
+              ? {
+                  ttsCharsUsedThisMonth: quotaTts.getCharsUsed(),
+                  ttsMaxMonthlyChars: quotaTts.getMaxMonthlyChars?.(),
+                }
+              : {}),
+          };
+        },
+        setAiProvider: (provider) => {
+          const available = this.brain.getAvailableProviders();
+          if (provider !== "auto" && !available.includes(provider)) {
+            return {
+              ok: false,
+              activeOrder: available,
+              message: `O provedor "${provider}" não está configurado agora. Disponíveis: ${available.join(", ")}.`,
+            };
+          }
+          this.aiProviderPreference = provider;
+          const activeOrder =
+            provider === "auto"
+              ? available
+              : [provider, ...available.filter((p) => p !== provider)];
+          return {
+            ok: true,
+            activeOrder,
+            message:
+              provider === "auto"
+                ? `IA voltada para o modo automático (${activeOrder.join(" -> ")}).`
+                : `IA principal alterada para ${provider} (ordem: ${activeOrder.join(" -> ")}).`,
+          };
+        },
+        setVoice: (requestedVoice) => {
+          const clean = requestedVoice.trim().toLowerCase();
+          const matched = KIKI_VOICES.find(
+            (v) => v.id.toLowerCase() === clean,
+          );
+          if (!matched) {
+            return {
+              ok: false,
+              voice: this.voice,
+              message: `Voz "${requestedVoice}" não encontrada. Vozes disponíveis: ${KIKI_VOICES.map((v) => v.id).join(", ")}.`,
+            };
+          }
+          this.voice = matched.id;
+          return {
+            ok: true,
+            voice: matched.id,
+            message: `Voz da Kiki alterada para ${matched.id}.`,
+          };
+        },
+        setUiConfig: (patch) => {
+          this.emit({
+            type: "ui_config",
+            ...patch,
+          });
+        },
       });
       if (this.isTurnStale(turnId) || controller.signal.aborted) return;
 

@@ -1,5 +1,8 @@
 import type { z } from "zod";
-import type { AssistantActivity } from "../protocol/messages.js";
+import type {
+  AiProviderPreference,
+  AssistantActivity,
+} from "../protocol/messages.js";
 import type { ConfirmationManager } from "./confirmationManager.js";
 
 // ============================================================================
@@ -13,11 +16,29 @@ export interface DeviceLocation {
   city?: string;
 }
 
+/** Patch de preferências visuais do Corpo Virtual controlado por voz. */
+export interface KikiUiConfigPatch {
+  frameMode?: "round" | "fullscreen";
+  visualMode?: "hybrid" | "vector" | "mochi";
+  subtitles?: boolean;
+}
+
+/** Estado atual da própria Kiki na sessão (para auto-conhecimento honesto). */
+export interface KikiSelfStatus {
+  aiProviderPreference: AiProviderPreference;
+  availableAiProviders: string[];
+  voice: string;
+  availableVoices: string[];
+  volumePercent: number;
+  ttsCharsUsedThisMonth?: number;
+  ttsMaxMonthlyChars?: number;
+}
+
 /** Contexto de execução injetado em cada ferramenta durante uma conversa. */
 export interface ToolExecutionContext {
   /** Localização em tempo real do dispositivo (se disponível). */
   location?: DeviceLocation;
-  /** Cidade padrão do perfil (ex.: "Apucarana, Paraná") usada como fallback. */
+  /** Cidade padrão do perfil local (profile.json) usada como fallback. */
   defaultCity?: string;
   /** Fuso horário IANA (padrão: "America/Sao_Paulo"). */
   timeZone: string;
@@ -31,6 +52,22 @@ export interface ToolExecutionContext {
   setAssistantVolume?: (volumePercent: number) => void;
   /** Gerenciador de confirmação de segurança para ações críticas da sessão. */
   confirmation?: ConfirmationManager;
+  /** Consulta estado real da Kiki na sessão (IA, voz, cota TTS, volume). */
+  getSelfStatus?: () => KikiSelfStatus;
+  /** Troca o provedor de IA preferido da sessão ("auto" | "groq" | "gemini"). */
+  setAiProvider?: (provider: AiProviderPreference) => {
+    ok: boolean;
+    activeOrder: string[];
+    message: string;
+  };
+  /** Troca a voz TTS da Kiki na sessão ativa. */
+  setVoice?: (voice: string) => {
+    ok: boolean;
+    voice: string;
+    message: string;
+  };
+  /** Ajusta configurações visuais do Corpo Virtual (moldura, modo visual, legendas). */
+  setUiConfig?: (patch: KikiUiConfigPatch) => void;
   /** AbortSignal de timeout/cancelamento. */
   signal: AbortSignal;
 }

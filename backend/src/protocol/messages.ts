@@ -70,6 +70,10 @@ export const AssistantMoodSchema = z.enum([
 ]);
 export type AssistantMood = z.infer<typeof AssistantMoodSchema>;
 
+/** Preferência de provedor de IA na sessão (autonomia de voz da Kiki). */
+export const AiProviderPreferenceSchema = z.enum(["auto", "groq", "gemini"]);
+export type AiProviderPreference = z.infer<typeof AiProviderPreferenceSchema>;
+
 /** Identifica qual tipo de "Corpo" está conectado ao Cérebro. */
 export const ClientTypeSchema = z.enum(["simulator", "esp32", "cli"]);
 export type ClientType = z.infer<typeof ClientTypeSchema>;
@@ -249,6 +253,14 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("set_volume"),
     volumePercent: z.number().int().min(0).max(100),
+  }),
+
+  /** Aplica ajustes visuais/UI no Corpo Virtual por comando de voz da Kiki. */
+  z.object({
+    type: z.literal("ui_config"),
+    frameMode: z.enum(["round", "fullscreen"]).optional(),
+    visualMode: z.enum(["hybrid", "vector", "mochi"]).optional(),
+    subtitles: z.boolean().optional(),
   }),
 
   /** Erro estruturado para evitar quedas silenciosas ou mensagens inválidas. */

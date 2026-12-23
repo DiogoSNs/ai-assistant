@@ -1,3 +1,4 @@
+import type { AiProviderPreference } from "../protocol/messages.js";
 import type { LLMToolSpec } from "../tools/types.js";
 import type {
   ChatMessage,
@@ -32,14 +33,37 @@ export class LLMRouter {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
+  /** Lista os nomes dos provedores configurados neste roteador (ex.: ["groq", "gemini"]). */
+  public getAvailableProviders(): string[] {
+    return this.providers.map((p) => p.name);
+  }
+
+  /**
+   * Retorna os provedores na ordem de tentativa para o turno atual,
+   * respeitando `preferredProvider` sem mutar o estado compartilhado do roteador.
+   */
+  public resolveOrder(preferredProvider?: AiProviderPreference): LLMProvider[] {
+    if (!preferredProvider || preferredProvider === "auto") {
+      return this.providers;
+    }
+    const preferred = this.providers.filter((p) => p.name === preferredProvider);
+    if (preferred.length === 0) {
+      return this.providers;
+    }
+    const rest = this.providers.filter((p) => p.name !== preferredProvider);
+    return [...preferred, ...rest];
+  }
+
   public async generate(
     messages: ChatMessage[],
     tools?: LLMToolSpec[],
     externalSignal?: AbortSignal,
+    preferredProvider?: AiProviderPreference,
   ): Promise<LLMGenerationResult> {
     const errors: string[] = [];
+    const orderedProviders = this.resolveOrder(preferredProvider);
 
-    for (const provider of this.providers) {
+    for (const provider of orderedProviders) {
       if (externalSignal?.aborted) {
         const abortErr = new Error("Chamada de IA cancelada.");
         abortErr.name = "AbortError";

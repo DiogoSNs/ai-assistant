@@ -1,11 +1,16 @@
 import type {
+  AiProviderPreference,
   AssistantActivity,
   AssistantMood,
   PersonaMode,
 } from "../protocol/messages.js";
 import type { ConfirmationManager } from "../tools/confirmationManager.js";
 import type { ToolRegistry } from "../tools/registry.js";
-import type { DeviceLocation } from "../tools/types.js";
+import type {
+  DeviceLocation,
+  KikiSelfStatus,
+  KikiUiConfigPatch,
+} from "../tools/types.js";
 import type { LLMRouter } from "./llmRouter.js";
 import {
   ConversationMemory,
@@ -48,6 +53,24 @@ export interface RespondRuntimeOptions {
   setAssistantVolume?: (volumePercent: number) => void;
   /** Gerenciador de confirmação de ações críticas da sessão. */
   confirmation?: ConfirmationManager;
+  /** Preferência de provedor de IA da sessão ("auto" | "groq" | "gemini"). */
+  preferredAiProvider?: AiProviderPreference;
+  /** Consulta o estado real da Kiki na sessão (para get_kiki_capabilities). */
+  getSelfStatus?: () => KikiSelfStatus;
+  /** Troca o provedor de IA preferido da sessão por voz. */
+  setAiProvider?: (provider: AiProviderPreference) => {
+    ok: boolean;
+    activeOrder: string[];
+    message: string;
+  };
+  /** Troca a voz TTS da Kiki na sessão por voz. */
+  setVoice?: (voice: string) => {
+    ok: boolean;
+    voice: string;
+    message: string;
+  };
+  /** Ajusta moldura, modo visual ou legendas no Corpo Virtual por voz. */
+  setUiConfig?: (patch: KikiUiConfigPatch) => void;
   /** Sinal de cancelamento do turno (ex.: usuário interrompeu ou mandou dormir). */
   signal?: AbortSignal;
 }
@@ -106,6 +129,11 @@ export class BrainService {
   /** Quantidade atual de mensagens guardadas na memória recente. */
   public getMemorySize(): number {
     return this.memory.size();
+  }
+
+  /** Lista os provedores de IA configurados no roteador. */
+  public getAvailableProviders(): string[] {
+    return this.router.getAvailableProviders();
   }
 
   /** Processa uma fala do usuário, executando ferramentas se a IA solicitar. */
@@ -177,6 +205,7 @@ export class BrainService {
         messages,
         canCallTools ? toolSpecs : undefined,
         runtime.signal,
+        runtime.preferredAiProvider,
       );
 
       totalLatencyMs += generation.latencyMs;
@@ -244,6 +273,10 @@ export class BrainService {
                   previousVolumePercent: runtime.previousVolumePercent,
                   setAssistantVolume: runtime.setAssistantVolume,
                   confirmation: runtime.confirmation,
+                  getSelfStatus: runtime.getSelfStatus,
+                  setAiProvider: runtime.setAiProvider,
+                  setVoice: runtime.setVoice,
+                  setUiConfig: runtime.setUiConfig,
                   signal: toolSignal,
                 })
               : JSON.stringify({ error: "Nenhuma ferramenta registrada." });

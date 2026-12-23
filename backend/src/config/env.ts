@@ -30,6 +30,7 @@ import { createGoogleTasksTools } from "../tools/google/tasksTools.js";
 import { createLongTermMemoryTools } from "../tools/memoryTools.js";
 import { createPcControlTool } from "../tools/pcTools.js";
 import { ToolRegistry } from "../tools/registry.js";
+import { createSelfConfigTools } from "../tools/selfConfigTools.js";
 import { createSmartHomeTools } from "../tools/smartHomeTools.js";
 import { createSpotifyTools } from "../tools/spotify/spotifyTools.js";
 import { timerTool } from "../tools/timerTool.js";
@@ -290,6 +291,18 @@ export function createToolsFromEnv(
 
   if (pcControl) {
     tools.register(createPcControlTool(pcControl));
+  }
+
+  // Auto-conhecimento dinâmico e autoconfiguração da Kiki por voz
+  for (const selfTool of createSelfConfigTools({
+    hasTavilySearch: Boolean(env.TAVILY_API_KEY?.trim()),
+    hasGeminiSearch: Boolean(env.GEMINI_API_KEY?.trim()),
+    googleAuth,
+    spotifyAuth,
+    smartHome,
+    pcControl,
+  })) {
+    tools.register(selfTool);
   }
 
   return {
