@@ -453,7 +453,7 @@ describe("Ferramentas Spotify Premium (Bloco 3C)", () => {
     });
     const res403 = await appOld.request("/auth/spotify/player-token");
     expect(res403.status).toBe(403);
-    expect((await res403.json()).error).toBe("RECONNECT_REQUIRED");
+    expect(((await res403.json()) as { error: string }).error).toBe("RECONNECT_REQUIRED");
 
     // 2. Token com escopo streaming -> HTTP 200 com accessToken e Kiki (Mesa)
     const authOk = new SpotifyAuthManager({

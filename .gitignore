@@ -1,5 +1,7 @@
 node_modules/
 dist/
+.wrangler/
+backend/.wrangler/
 .env
 .env.*
 !.env.example

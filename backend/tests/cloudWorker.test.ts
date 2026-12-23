@@ -1,0 +1,180 @@
+import { Hono } from "hono";
+import { describe, expect, it } from "vitest";
+import { registerRoutes } from "../src/app.js";
+import {
+  KIKI_SESSION_COOKIE,
+  constantTimeStringEqual,
+  deriveSessionToken,
+  isRequestAuthorized,
+} from "../src/security/pinAuth.js";
+import {
+  SqliteGoogleTokenStore,
+  SqliteKvStore,
+  SqliteMochiGifStore,
+  SqliteNoteStore,
+  SqliteSpotifyTokenStore,
+  SqliteTtsUsageStore,
+  SqliteVirtualHomeStore,
+  initKikiSqliteSchema,
+  type SqliteExecutor,
+} from "../src/worker/sqliteStores.js";
+
+/** Mock leve em memória do SqlStorage síncrono do Durable Object. */
+function createInMemorySql(): SqliteExecutor {
+  const kv = new Map<string, string>();
+  const gifs = new Map<string, Uint8Array>();
+
+  return {
+    exec(query: string, ...bindings: unknown[]) {
+      const q = query.trim().replace(/\s+/g, " ");
+      if (q.startsWith("CREATE TABLE")) {
+        return { toArray: () => [] };
+      }
+      if (q.startsWith("SELECT value FROM kv_store WHERE key = ?")) {
+        const val = kv.get(String(bindings[0]));
+        return { toArray: () => (val !== undefined ? [{ value: val }] : []) };
+      }
+      if (q.startsWith("INSERT OR REPLACE INTO kv_store")) {
+        kv.set(String(bindings[0]), String(bindings[1]));
+        return { toArray: () => [] };
+      }
+      if (q.startsWith("SELECT filename FROM mochi_gifs")) {
+        const rows = Array.from(gifs.keys())
+          .sort()
+          .map((filename) => ({ filename }));
+        return { toArray: () => rows };
+      }
+      if (q.startsWith("SELECT data FROM mochi_gifs WHERE filename = ?")) {
+        const data = gifs.get(String(bindings[0]));
+        return { toArray: () => (data ? [{ data }] : []) };
+      }
+      if (q.startsWith("INSERT OR REPLACE INTO mochi_gifs")) {
+        gifs.set(String(bindings[0]), bindings[1] as Uint8Array);
+        return { toArray: () => [] };
+      }
+      if (q.startsWith("DELETE FROM mochi_gifs WHERE filename = ?")) {
+        gifs.delete(String(bindings[0]));
+        return { toArray: () => [] };
+      }
+      if (q === "DELETE FROM mochi_gifs") {
+        gifs.clear();
+        return { toArray: () => [] };
+      }
+      throw new Error(`SQL não suportado no mock: ${q}`);
+    },
+  };
+}
+
+describe("Etapa 6A — Segurança por PIN e Persistência SQLite (Cloudflare Workers)", () => {
+  it("valida PIN em tempo constante e protege rotas até autenticar via cookie ou X-Kiki-Pin", async () => {
+    const pin = "987654";
+    expect(await constantTimeStringEqual(pin, pin)).toBe(true);
+    expect(await constantTimeStringEqual("000000", pin)).toBe(false);
+
+    const token = await deriveSessionToken(pin);
+    const reqWithCookie = new Request("https://kiki.example.workers.dev/api/mochi-gifs", {
+      headers: { Cookie: `${KIKI_SESSION_COOKIE}=${token}` },
+    });
+    expect(await isRequestAuthorized(reqWithCookie, pin)).toBe(true);
+
+    const reqWithHeader = new Request("https://kiki.example.workers.dev/api/mochi-gifs", {
+      headers: { "X-Kiki-Pin": pin },
+    });
+    expect(await isRequestAuthorized(reqWithHeader, pin)).toBe(true);
+
+    const app = registerRoutes(new Hono(), {
+      accessPin: pin,
+      readPublicAsset: (name) =>
+        name === "index.html" ? "<html>KIKI_UNLOCKED</html>" : undefined,
+    });
+
+    // Sem PIN -> / mostra tela OLED de PIN e /api/* devolve 401
+    const lockedHome = await app.request("/");
+    expect(lockedHome.status).toBe(200);
+    expect(await lockedHome.text()).toContain("Digite o PIN");
+
+    const lockedApi = await app.request("/api/mochi-gifs");
+    expect(lockedApi.status).toBe(401);
+
+    // /health permanece acessível para monitoramento
+    const health = await app.request("/health");
+    expect(health.status).toBe(200);
+
+    // PIN errado -> 401
+    const wrong = await app.request("/auth/pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: "111111" }),
+    });
+    expect(wrong.status).toBe(401);
+
+    // PIN certo -> emite cookie HttpOnly e libera acesso
+    const ok = await app.request("/auth/pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin }),
+    });
+    expect(ok.status).toBe(200);
+    const setCookie = ok.headers.get("Set-Cookie") ?? "";
+    expect(setCookie).toContain(`${KIKI_SESSION_COOKIE}=`);
+    expect(setCookie).toContain("HttpOnly");
+
+    const cookiePair = setCookie.split(";")[0] ?? "";
+    const unlockedHome = await app.request("/", {
+      headers: { Cookie: cookiePair },
+    });
+    expect(unlockedHome.status).toBe(200);
+    expect(await unlockedHome.text()).toContain("KIKI_UNLOCKED");
+  });
+
+  it("persiste todos os stores (OAuth, notas, cota TTS, casa virtual e GIFs BLOB) no SQLite do Durable Object", () => {
+    const sql = createInMemorySql();
+    initKikiSqliteSchema(sql);
+    const kv = new SqliteKvStore(sql);
+
+    const googleStore = new SqliteGoogleTokenStore(kv);
+    googleStore.save({
+      pessoal: {
+        account: "pessoal",
+        email: "user@example.com",
+        accessToken: "acc",
+        refreshToken: "ref",
+        expiresAt: 123456,
+        scopes: [],
+      },
+    });
+    expect(googleStore.load().pessoal?.email).toBe("user@example.com");
+
+    const spotifyStore = new SqliteSpotifyTokenStore(kv);
+    spotifyStore.save({
+      displayName: "Didi",
+      accessToken: "sp-acc",
+      refreshToken: "sp-ref",
+      expiresAt: 999999,
+      scopes: ["streaming"],
+    });
+    expect(spotifyStore.load()?.displayName).toBe("Didi");
+
+    const noteStore = new SqliteNoteStore(kv);
+    noteStore.save([
+      { id: "1", content: "Comprar ESP32-S3", category: "projeto", createdAt: "2026-12-23" },
+    ]);
+    expect(noteStore.load()).toHaveLength(1);
+
+    const ttsStore = new SqliteTtsUsageStore(kv);
+    ttsStore.save({ monthKey: "2026-12", charsUsed: 4200 });
+    expect(ttsStore.load()?.charsUsed).toBe(4200);
+
+    const homeStore = new SqliteVirtualHomeStore(kv);
+    homeStore.save([{ id: "l1", name: "Luz Quarto", kind: "light", isOn: true }]);
+    expect(homeStore.load()?.[0]?.name).toBe("Luz Quarto");
+
+    const gifStore = new SqliteMochiGifStore(sql);
+    const gifBytes = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+    expect(gifStore.putGif("happy.gif", gifBytes)).toBe(true);
+    expect(gifStore.putGif("../evil.gif", gifBytes)).toBe(false);
+    expect(gifStore.getCatalog().total).toBe(1);
+    expect(gifStore.readGif("happy.gif")).toEqual(gifBytes);
+    expect(gifStore.readGif("../evil.gif")).toBeNull();
+  });
+});

@@ -57,7 +57,72 @@ const SCALE_TEMPLATES: Array<{ id: string; label: string; names: string[] }> = [
   },
 ];
 
-const SAFE_GIF_NAME = /^[a-zA-Z0-9_-]+\.gif$/;
+export const SAFE_GIF_NAME = /^[a-zA-Z0-9_-]+\.gif$/;
+
+/** Agrupa uma lista de nomes de GIFs válidos nas escalas emocionais + pool ocioso. */
+export function buildMochiCatalog(rawFiles: string[]): MochiGifCatalog {
+  const allFiles = rawFiles
+    .filter((f) => SAFE_GIF_NAME.test(f))
+    .sort((a, b) => a.localeCompare(b));
+
+  if (allFiles.length === 0) {
+    return { available: false, total: 0, scales: [], idlePool: [], allFiles: [] };
+  }
+
+  const byLower = new Map(allFiles.map((f) => [f.toLowerCase(), f]));
+  const usedInScales = new Set<string>();
+  const scales: MochiGifScale[] = [];
+
+  for (const tpl of SCALE_TEMPLATES) {
+    const files: string[] = [];
+    for (const base of tpl.names) {
+      const hit = byLower.get(`${base}.gif`);
+      if (hit) {
+        files.push(hit);
+        usedInScales.add(hit);
+      }
+    }
+    if (files.length > 0) {
+      scales.push({ id: tpl.id, label: tpl.label, files });
+    }
+  }
+
+  const extras = allFiles.filter((f) => !usedInScales.has(f));
+  if (extras.length > 0) {
+    scales.push({ id: "avulsos", label: "Reações Extras", files: extras });
+  }
+
+  const idlePreferred = [
+    "blink",
+    "left",
+    "right",
+    "distracted",
+    "yawn",
+    "wink",
+    "smirk",
+    "playful",
+    "dancing",
+    "sparkle",
+    "glowing",
+    "rain",
+    "hello",
+    "sneeze",
+    "serene",
+    "handsome",
+  ]
+    .map((name) => byLower.get(`${name}.gif`))
+    .filter((f): f is string => Boolean(f));
+
+  const idlePool = idlePreferred.length > 0 ? idlePreferred : allFiles;
+
+  return {
+    available: true,
+    total: allFiles.length,
+    scales,
+    idlePool,
+    allFiles,
+  };
+}
 
 export interface MochiGifStore {
   getCatalog(): MochiGifCatalog;
@@ -81,70 +146,7 @@ export class FileMochiGifStore implements MochiGifStore {
     if (!existsSync(this.dirPath)) {
       return { available: false, total: 0, scales: [], idlePool: [], allFiles: [] };
     }
-
-    const allFiles = readdirSync(this.dirPath)
-      .filter((f) => SAFE_GIF_NAME.test(f))
-      .sort((a, b) => a.localeCompare(b));
-
-    if (allFiles.length === 0) {
-      return { available: false, total: 0, scales: [], idlePool: [], allFiles: [] };
-    }
-
-    const byLower = new Map(allFiles.map((f) => [f.toLowerCase(), f]));
-    const usedInScales = new Set<string>();
-    const scales: MochiGifScale[] = [];
-
-    for (const tpl of SCALE_TEMPLATES) {
-      const files: string[] = [];
-      for (const base of tpl.names) {
-        const hit = byLower.get(`${base}.gif`);
-        if (hit) {
-          files.push(hit);
-          usedInScales.add(hit);
-        }
-      }
-      if (files.length > 0) {
-        scales.push({ id: tpl.id, label: tpl.label, files });
-      }
-    }
-
-    // Extras que não pertencem a nenhuma escala (ex.: hello, blink, rain, smoke, brave, glowing)
-    const extras = allFiles.filter((f) => !usedInScales.has(f));
-    if (extras.length > 0) {
-      scales.push({ id: "avulsos", label: "Reações Extras", files: extras });
-    }
-
-    // Pool ocioso em standby: prioriza GIFs divertidos/leves + todos disponíveis
-    const idlePreferred = [
-      "blink",
-      "left",
-      "right",
-      "distracted",
-      "yawn",
-      "wink",
-      "smirk",
-      "playful",
-      "dancing",
-      "sparkle",
-      "glowing",
-      "rain",
-      "hello",
-      "sneeze",
-      "serene",
-      "handsome",
-    ]
-      .map((name) => byLower.get(`${name}.gif`))
-      .filter((f): f is string => Boolean(f));
-
-    const idlePool = idlePreferred.length > 0 ? idlePreferred : allFiles;
-
-    return {
-      available: true,
-      total: allFiles.length,
-      scales,
-      idlePool,
-      allFiles,
-    };
+    return buildMochiCatalog(readdirSync(this.dirPath));
   }
 
   public readGif(filename: string): Uint8Array | null {

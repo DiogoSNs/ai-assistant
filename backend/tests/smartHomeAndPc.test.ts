@@ -381,7 +381,10 @@ describe("Controle do PC Windows & Hierarquia de Confirmação de Segurança (Ul
 
     const stateRes = await app.request("/api/smart-home/state");
     expect(stateRes.status).toBe(200);
-    const stateJson = await stateRes.json();
+    const stateJson = (await stateRes.json()) as {
+      smartHome: { provider: string; devices: unknown[] };
+      pc: { volumePercent: number };
+    };
     expect(stateJson.smartHome.provider).toBe("virtual-home");
     expect(stateJson.smartHome.devices.length).toBeGreaterThanOrEqual(5);
     expect(stateJson.pc.volumePercent).toBe(60);
@@ -392,7 +395,8 @@ describe("Controle do PC Windows & Hierarquia de Confirmação de Segurança (Ul
       body: JSON.stringify({ deviceId: "light.quarto" }),
     });
     expect(toggleRes.status).toBe(200);
-    expect((await toggleRes.json()).affected[0].isOn).toBe(false);
+    const toggleJson = (await toggleRes.json()) as { affected: Array<{ isOn: boolean }> };
+    expect(toggleJson.affected[0]?.isOn).toBe(false);
 
     const sceneRes = await app.request("/api/smart-home/scene", {
       method: "POST",
@@ -400,6 +404,7 @@ describe("Controle do PC Windows & Hierarquia de Confirmação de Segurança (Ul
       body: JSON.stringify({ scene: "foco" }),
     });
     expect(sceneRes.status).toBe(200);
-    expect((await sceneRes.json()).scene).toBe("foco");
+    const sceneJson = (await sceneRes.json()) as { scene: string };
+    expect(sceneJson.scene).toBe("foco");
   });
 });

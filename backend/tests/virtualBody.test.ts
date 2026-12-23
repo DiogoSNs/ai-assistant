@@ -105,7 +105,7 @@ describe("Etapa 5 — Corpo Virtual, Escalas Emocionais e Catálogo Mochi GIFs",
 
       const listRes = await app.request("/api/mochi-gifs");
       expect(listRes.status).toBe(200);
-      expect((await listRes.json()).total).toBe(1);
+      expect(((await listRes.json()) as { total: number }).total).toBe(1);
 
       const gifRes = await app.request("/api/mochi-gifs/happy.gif");
       expect(gifRes.status).toBe(200);
