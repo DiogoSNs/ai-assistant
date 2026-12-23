@@ -29,6 +29,16 @@
 - **Suporte opcional a GIFs locais em `standby`:** escalas por toque e reações ociosas usando arquivos locais colocados pelo usuário em `backend/data/mochi-gifs/` (pasta ignorada pelo Git; o motor vetorial 60 FPS funciona 100% sozinho sem depender de GIFs externos).
 - **Estúdio Técnico em `/voice`:** painel completo para depuração de voz, OAuth Google/Spotify, Casa Inteligente e logs WebSocket.
 
+### Deploy na Nuvem 24/7 (Cloudflare Workers — Etapa 6A)
+- **Worker único + SQLite Durable Object (`KikiBrainDO`):** todo o cérebro, WebSocket (`/ws`), Static Assets (`/` e `/voice`), tokens OAuth, cota de TTS, notas de memória e GIFs privados opcionais rodam 24/7 na borda da Cloudflare no plano gratuito.
+- **Proteção por PIN (`KIKI_ACCESS_PIN`):** tela OLED de desbloqueio com comparação em tempo constante (Web Crypto SHA-256) e cookie `HttpOnly; SameSite=Lax; Secure` de 90 dias.
+- **Comandos úteis:**
+```bash
+cd backend
+npm run cf:types   # regenera worker-configuration.d.ts
+npm run cf:deploy  # publica no Cloudflare Workers
+```
+
 ---
 
 ## Como Rodar Localmente
@@ -97,3 +107,4 @@ O motor vetorial 60 FPS da Kiki foi escrito do zero em Canvas 2D, com inspiraç�
 - [ADR #004 — Motor de Ferramentas e Integrações](docs/adrs/004-ferramentas.md)
 - [ADR #005 — Casa Inteligente e Controle do PC](docs/adrs/005-casa-inteligente.md)
 - [ADR #006 — O Corpo Virtual da Kiki (Motor Vetorial 60 FPS + PWA)](docs/adrs/006-corpo-virtual.md)
+- [ADR #007 — Nuvem 24/7 no Cloudflare Workers + SQLite Durable Object](docs/adrs/007-nuvem-cloudflare.md)

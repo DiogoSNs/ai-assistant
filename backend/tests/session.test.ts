@@ -36,7 +36,7 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
       state: "sleeping",
       mood: "neutral",
       config: {
-        followUpWindowMs: 5_000,
+        followUpWindowMs: 8_000,
       },
     });
     session.dispose();

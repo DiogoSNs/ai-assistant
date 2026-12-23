@@ -32,7 +32,7 @@ export interface SessionConfig {
 }
 
 export const DEFAULT_SESSION_CONFIG: SessionConfig = {
-  followUpWindowMs: 5_000,
+  followUpWindowMs: 8_000,
   standbyTimeoutMs: 5 * 60_000,
   voiceTimeoutMs: 15_000,
 };
