@@ -1462,7 +1462,10 @@
       setConnBadge(badgeSpotify, "warn", "Atenção");
       lblSpotifyMini.textContent = text;
     };
-    player.addListener("initialization_error", showSpotifyProblem("Este navegador não toca Spotify"));
+    // Sem suporte a DRM (caso do app desktop) a música toca nos outros aparelhos; não é um erro
+    player.addListener("initialization_error", () => {
+      lblSpotifyMini.textContent = "Conectado • toca nos seus outros aparelhos";
+    });
     player.addListener("authentication_error", showSpotifyProblem("Login expirado. Toque em Reconectar"));
     player.addListener("account_error", showSpotifyProblem("Tocar na Kiki exige Spotify Premium"));
     player.addListener("playback_error", () => {
@@ -2244,9 +2247,11 @@
         setConnBadge(badgeGps, "ok", "Ativo");
         if (lblGpsSub) lblGpsSub.textContent = "Localização precisa ativa";
       },
-      () => {
+      (err) => {
+        const denied = err.code === err.PERMISSION_DENIED;
         btnLocation.textContent = "Tentar de novo";
-        setConnBadge(badgeGps, "warn", "Negado");
+        setConnBadge(badgeGps, "warn", denied ? "Negado" : "Indisponível");
+        if (lblGpsSub) lblGpsSub.textContent = "Usando a cidade do seu perfil";
       },
       { timeout: 8000 },
     );

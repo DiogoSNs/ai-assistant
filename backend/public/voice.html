@@ -549,7 +549,7 @@
             <div id="followup-wrap" class="followup-wrap">
               <div class="meter-top">
                 <span style="color:#6ee7b7;">Janela de continuação (fale sem dizer "Kiki")</span>
-                <span id="lbl-followup-sec">5.0s</span>
+                <span id="lbl-followup-sec">8.0s</span>
               </div>
               <div class="bar-track">
                 <div id="followup-fill" class="followup-fill"></div>
@@ -789,6 +789,7 @@
       const time = new Date().toLocaleTimeString("pt-BR");
       div.textContent = `[${time}] ${text}`;
       logList.appendChild(div);
+      if (logList.childElementCount > 500) logList.firstElementChild.remove();
       logList.scrollTop = logList.scrollHeight;
     }
 
@@ -846,7 +847,7 @@
     function updateUiState(state, mood, mode, modeLocked, followUp, activity) {
       currentState = state;
       pillState.className = `pill state-${state}`;
-      lblState.textContent = followUp ? `${state} (5s)` : state;
+      lblState.textContent = followUp ? `${state} (${Math.round(followUpWindowMs / 1000)}s)` : state;
       if (mood) lblMood.textContent = mood;
       if (mode) lblMode.textContent = modeLocked ? `${mode} [travado]` : mode;
       lblActivity.textContent = activity || "—";
@@ -869,7 +870,8 @@
 
     function playChime(freq = 660, duration = 0.11) {
       try {
-        const ctx = audioCtx || new AudioContext();
+        const ownCtx = audioCtx ? null : new AudioContext();
+        const ctx = audioCtx || ownCtx;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = "sine";
@@ -878,6 +880,7 @@
         gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
         osc.connect(gain);
         gain.connect(ctx.destination);
+        if (ownCtx) osc.onended = () => ownCtx.close().catch(() => {});
         osc.start();
         osc.stop(ctx.currentTime + duration);
       } catch {}
@@ -887,16 +890,34 @@
     // Microfone, Medidor e VAD (Detecção de Silêncio)
     // =========================================================================
 
-    async function ensureMicrophone() {
-      if (mediaStream) return true;
+    let micRequest = null; // pedido de microfone em andamento
+    let micGeneration = 0; // muda ao liberar o microfone, invalidando pedidos antigos
+
+    function ensureMicrophone() {
+      if (mediaStream) return Promise.resolve(true);
+      if (micRequest?.generation === micGeneration) return micRequest.promise;
+      const request = { generation: micGeneration, promise: null };
+      request.promise = openMicrophone(micGeneration).finally(() => {
+        if (micRequest === request) micRequest = null;
+      });
+      micRequest = request;
+      return request.promise;
+    }
+
+    async function openMicrophone(generation) {
       try {
-        mediaStream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
           },
         });
+        if (generation !== micGeneration) {
+          stream.getTracks().forEach((t) => t.stop());
+          return false;
+        }
+        mediaStream = stream;
         audioCtx = new AudioContext();
         const source = audioCtx.createMediaStreamSource(mediaStream);
         analyser = audioCtx.createAnalyser();
@@ -905,6 +926,10 @@
         startMeterLoop();
         return true;
       } catch (err) {
+        if (mediaStream) {
+          mediaStream.getTracks().forEach((t) => t.stop());
+          mediaStream = null;
+        }
         addLog(`Erro ao acessar microfone: ${err.message}`, "log-err");
         return false;
       }
@@ -912,6 +937,7 @@
 
     function releaseMediaStreamOnly() {
       stopRecording(true);
+      micGeneration += 1;
       if (meterRaf) {
         cancelAnimationFrame(meterRaf);
         meterRaf = null;
@@ -967,8 +993,16 @@
 
     async function startRecording(isFollowUp) {
       if (isRecording) return;
+      const generation = micGeneration;
       const ok = await ensureMicrophone();
-      if (!ok) return;
+      if (currentState !== "listening" || generation !== micGeneration || isRecording) {
+        if (currentState !== "listening") releaseMediaStreamOnly();
+        return;
+      }
+      if (!ok) {
+        sendWs({ type: "listen_stop", reason: "mic_unavailable" });
+        return;
+      }
 
       stopPassiveWakeWord();
 
@@ -996,7 +1030,7 @@
 
         const shouldCancel = cancelRecordingOnStop || (!speechDetectedInTurn && isFollowUp);
         if (shouldCancel || recordedChunks.length === 0) {
-          // Se voltamos para standby após o timeout de 5s, garante que a escuta passiva religue
+          // Se voltamos para standby após o fim da janela de escuta, garante que a escuta passiva religue
           if (currentState === "standby") {
             setTimeout(() => startPassiveWakeWord(), 180);
           }
@@ -1100,6 +1134,7 @@
     // Escuta Passiva Local em Standby (apenas "Kiki" — custo 0 de API)
     // =========================================================================
 
+    let passiveRetryMs = 250;
     function startPassiveWakeWord() {
       if (!SpeechRecognitionAPI) {
         lblPassive.textContent = "indisponível";
@@ -1121,6 +1156,7 @@
       rec.interimResults = true;
 
       rec.onresult = (event) => {
+        passiveRetryMs = 250;
         if (currentState !== "standby" || Date.now() < passiveWakeCooldownUntil) return;
 
         let combined = "";
@@ -1148,7 +1184,6 @@
           const normalized = `Kiki, ${afterWake}`;
           addLog(`Wake word + comando: "${normalized}" (ouvido: "${clean}")`, "log-ok");
           addChatMessage("didi", normalized, "wake word");
-          sendWs({ type: "wake_word", keyword: "kiki" });
           sendWs({ type: "user_text", text: normalized });
           return;
         }
@@ -1164,6 +1199,11 @@
       };
 
       rec.onerror = (ev) => {
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          passiveActive = false; // sem permissão: não fica reiniciando sem parar
+        } else if (ev.error === "network" || ev.error === "audio-capture") {
+          passiveRetryMs = Math.min(passiveRetryMs * 2, 30_000);
+        }
         if (ev.error !== "no-speech" && ev.error !== "aborted") {
           lblPassiveHeard.textContent = `erro: ${ev.error}`;
           addLog(`Escuta passiva erro: ${ev.error}`, "log-err");
@@ -1174,7 +1214,7 @@
         passiveRecognition = null;
         if (passiveActive && currentState === "standby" && !isRecording) {
           passiveActive = false;
-          setTimeout(() => startPassiveWakeWord(), 250);
+          setTimeout(() => startPassiveWakeWord(), passiveRetryMs);
         } else {
           passiveActive = false;
           lblPassive.textContent = currentState === "sleeping" ? "desligado" : "pausado";
@@ -1205,6 +1245,7 @@
     // Reprodução de Áudio (Gemini TTS WAV + Fallback Navegador)
     // =========================================================================
 
+    let currentUtterance = null;
     function stopAudioPlayback() {
       if (currentAudio) {
         currentAudio.onended = null;
@@ -1213,6 +1254,7 @@
         currentAudio = null;
       }
       if ("speechSynthesis" in window) {
+        currentUtterance = null; // ignora o fim da fala que estamos cancelando
         window.speechSynthesis.cancel();
       }
     }
@@ -1293,37 +1335,36 @@
         sendWs({ type: "playback_end" });
       };
 
-      audio.onerror = () => {
+      // onerror e play() costumam falhar juntos: só o primeiro aciona a voz do navegador
+      const useBrowserVoice = (reason) => {
+        if (currentAudio !== audio) return;
         currentAudio = null;
-        addLog("Erro ao reproduzir áudio; usando fallback local do navegador.", "log-err");
+        addLog(`${reason}; usando a voz do navegador.`, "log-err");
         speakBrowserFallback(lastAssistantText);
       };
-
-      audio.play().catch((err) => {
-        addLog(`Autoplay bloqueado (${err.message}); usando fallback local.`, "log-err");
-        speakBrowserFallback(lastAssistantText);
-      });
+      audio.onerror = () => useBrowserVoice("Erro ao reproduzir áudio");
+      audio.play().catch((err) => useBrowserVoice(`Áudio bloqueado (${err.message})`));
     }
 
     function speakBrowserFallback(text) {
+      if (currentState !== "speaking") return;
       if (!text || !("speechSynthesis" in window)) {
         sendWs({ type: "playback_end" });
         return;
       }
       stopAudioPlayback();
-      // Evita que o microfone da janela de 5s grave a própria voz do fallback do navegador
+      // Evita que o microfone grave a própria voz do fallback do navegador
       stopRecording(true);
       stopPassiveWakeWord();
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = "pt-BR";
       utter.volume = kikiVolume;
       const finish = () => {
-        if (currentState === "speaking") {
-          sendWs({ type: "playback_end" });
-        } else if (currentState === "listening") {
-          startRecording(true);
-        }
+        if (currentUtterance !== utter) return;
+        currentUtterance = null;
+        if (currentState === "speaking") sendWs({ type: "playback_end" });
       };
+      currentUtterance = utter;
       utter.onend = finish;
       utter.onerror = finish;
       window.speechSynthesis.speak(utter);
@@ -1449,7 +1490,7 @@
     btnWake.addEventListener("click", async () => {
       // Pede permissão do microfone uma vez e libera o stream para o SpeechRecognition assumir em standby
       const ok = await ensureMicrophone();
-      if (!ok) return;
+      if (!ok) addLog("Sem microfone: dá para conversar por texto.", "log-sys");
       releaseMediaStreamOnly();
       // Desbloqueia áudio DRM do player Spotify embutido com o gesto do usuário
       if (spotifyPlayer && typeof spotifyPlayer.activateElement === "function") {
@@ -1556,7 +1597,7 @@
         addLog(`Erro no preview da voz: ${err.message}`, "log-err");
       } finally {
         btnPreviewVoice.disabled = false;
-        btnPreviewVoice.textContent = "Testar voz";
+        btnPreviewVoice.textContent = "Ouvir voz";
       }
     });
 
@@ -1569,9 +1610,6 @@
       stopPassiveWakeWord();
       addChatMessage("didi", text, "texto");
       if (currentState === "sleeping") sendWs({ type: "wake" });
-      if (currentState === "standby" || currentState === "sleeping") {
-        sendWs({ type: "wake_word", keyword: "text_input" });
-      }
       sendWs({ type: "user_text", text });
     }
 
@@ -1581,9 +1619,9 @@
     });
 
     window.addEventListener("keydown", (e) => {
-      const typing =
-        document.activeElement === txtInput || document.activeElement === previewText;
-      if (e.code === "Space" && !typing && !btnInterrupt.disabled) {
+      // Só com nada focado: em campos, botões e listas a barra de espaço faz o normal dela
+      const nothingFocused = document.activeElement === document.body;
+      if (e.code === "Space" && nothingFocused && !btnInterrupt.disabled) {
         e.preventDefault();
         btnInterrupt.click();
       }
