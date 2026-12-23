@@ -3,5 +3,6 @@ dist/
 .env
 .env.local
 backend/data/profile.json
+backend/data/google-tokens.json
 *.log
 .DS_Store
