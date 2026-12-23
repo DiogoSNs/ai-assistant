@@ -47,8 +47,8 @@
         /\b(?:pode\s+parar|para\s+kiki|kiki\s+para|sil[eê]ncio|chega|t[aá]\s+bom|j[aá]\s+entendi|entendi)\b/i;
 
       let model = null;
-      let standbyRec = null;
-      let speakingRec = null;
+      let recognizer = null;
+      let recognizerMode = null;
       let currentMode = "sleeping";
       let lastAssistantText = "";
       let cooldownUntil = 0;
@@ -90,6 +90,34 @@
         }
       }
 
+      /**
+       * Cada escuta começa com um reconhecedor novo: o Vosk guarda a última palavra
+       * ouvida e a repetiria na escuta seguinte, interrompendo ou acordando a Kiki sozinha.
+       */
+      function openRecognizer(mode) {
+        closeRecognizer();
+        const rec = new model.KaldiRecognizer(
+          16000,
+          mode === "standby" ? WAKE_GRAMMAR : INTERRUPT_GRAMMAR,
+        );
+        const onText = (text) => {
+          if (rec === recognizer) handleRecognizedText(text);
+        };
+        rec.on("result", (msg) => onText(msg?.result?.text));
+        rec.on("partialresult", (msg) => onText(msg?.result?.partial));
+        recognizer = rec;
+        recognizerMode = mode;
+      }
+
+      function closeRecognizer() {
+        const old = recognizer;
+        recognizer = null;
+        recognizerMode = null;
+        try {
+          old?.remove();
+        } catch {}
+      }
+
       async function initModel() {
         if (!window.Vosk || typeof window.Vosk.createModel !== "function") {
           bridge.sendStatus("error", "vosk-browser não carregou.");
@@ -98,16 +126,6 @@
         bridge.sendStatus("loading", "Carregando modelo PT-BR offline...");
         try {
           model = await window.Vosk.createModel(MODEL_URL);
-          standbyRec = new model.KaldiRecognizer(16000, WAKE_GRAMMAR);
-          speakingRec = new model.KaldiRecognizer(16000, INTERRUPT_GRAMMAR);
-
-          const attachHandlers = (rec) => {
-            rec.on("result", (msg) => handleRecognizedText(msg?.result?.text));
-            rec.on("partialresult", (msg) => handleRecognizedText(msg?.result?.partial));
-          };
-          attachHandlers(standbyRec);
-          attachHandlers(speakingRec);
-
           bridge.sendStatus("ready", "Wake-word offline PT-BR pronto");
           if (currentMode === "standby" || currentMode === "speaking") {
             startMicCapture();
@@ -146,15 +164,10 @@
 
           processorNode.onaudioprocess = (ev) => {
             if (!model) return;
-            const activeRec =
-              currentMode === "standby"
-                ? standbyRec
-                : currentMode === "speaking"
-                  ? speakingRec
-                  : null;
-            if (!activeRec) return;
+            if (currentMode !== "standby" && currentMode !== "speaking") return;
             try {
-              activeRec.acceptWaveform(ev.inputBuffer);
+              if (recognizerMode !== currentMode) openRecognizer(currentMode);
+              recognizer.acceptWaveform(ev.inputBuffer);
             } catch {}
           };
 
@@ -177,6 +190,7 @@
       }
 
       function stopMicCapture() {
+        closeRecognizer();
         if (processorNode) {
           try {
             processorNode.onaudioprocess = null;
