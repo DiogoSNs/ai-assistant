@@ -59,11 +59,14 @@ describe("Memória de curto prazo (janela fixa de 10 mensagens)", () => {
     expect(memory.getHistory().at(-1)?.content).toBe("msg-14");
   });
 
-  it("reconhece comandos explícitos de limpar memória", () => {
+  it("reconhece comandos explícitos de limpar memória sem confundir com 'apagar a luz' ou 'apagar lembrete'", () => {
     expect(isClearMemoryCommand("kiki apagar")).toBe(true);
+    expect(isClearMemoryCommand("apagar conversa")).toBe(true);
     expect(isClearMemoryCommand("kiki esquecer isso")).toBe(true);
     expect(isClearMemoryCommand("kiki nova conversa")).toBe(true);
     expect(isClearMemoryCommand("que horas são?")).toBe(false);
+    expect(isClearMemoryCommand("kiki pode apagar a luz do quarto")).toBe(false);
+    expect(isClearMemoryCommand("kiki apagar o lembrete da prova")).toBe(false);
   });
 });
 

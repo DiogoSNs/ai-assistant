@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BrainService } from "../src/brain/brainService.js";
+import { LLMRouter } from "../src/brain/llmRouter.js";
+import type { LLMProvider } from "../src/brain/types.js";
 import {
   PROTOCOL_VERSION,
   type ServerMessage,
@@ -111,6 +114,63 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
       type: "error",
       code: "INVALID_TRANSITION",
     });
+
+    session.dispose();
+  });
+
+  it("aborta o LLM em andamento quando o usuário interrompe durante thinking", async () => {
+    let aborted = false;
+    let resolveSlow!: () => void;
+    const slowStarted = new Promise<void>((res) => {
+      resolveSlow = res;
+    });
+
+    const slowProvider: LLMProvider = {
+      name: "slow-mock",
+      model: "slow-1",
+      generate: (_messages, signal) =>
+        new Promise((resolve, reject) => {
+          resolveSlow();
+          signal.addEventListener("abort", () => {
+            aborted = true;
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+          setTimeout(() => {
+            resolve({
+              kind: "reply",
+              reply: { text: "Resposta velha que nunca pode vazar", mood: "neutral" },
+            });
+          }, 5_000);
+        }),
+    };
+
+    const events: ServerMessage[] = [];
+    const session = new AssistantSession((msg) => events.push(msg), {
+      brain: new BrainService({
+        router: new LLMRouter({ providers: [slowProvider] }),
+      }),
+    });
+
+    await session.handleMessage({ type: "wake" });
+    await session.handleMessage({ type: "wake_word" });
+
+    // Dispara turno lento sem aguardar conclusão
+    const pendingTurn = session.handleMessage({
+      type: "user_text",
+      text: "Faz uma pesquisa demorada",
+    });
+    await slowStarted;
+    expect(session.state).toBe("thinking");
+
+    // Usuário interrompe no meio do thinking
+    await session.handleMessage({ type: "interrupt" });
+    await pendingTurn;
+
+    expect(aborted).toBe(true);
+    expect(session.state).toBe("listening");
+    expect(events.some((e) => e.type === "assistant_text")).toBe(false);
 
     session.dispose();
   });

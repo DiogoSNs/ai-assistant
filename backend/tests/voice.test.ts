@@ -7,12 +7,17 @@ import { AssistantSession } from "../src/session/sessionManager.js";
 import {
   GoogleCloudTtsProvider,
   resolveChirp3VoiceName,
+  type TtsUsageRecord,
+  type TtsUsageStore,
 } from "../src/voice/googleCloudTtsProvider.js";
 import {
   MockSttProvider,
   MockTtsProvider,
 } from "../src/voice/mockVoiceProviders.js";
-import type { TTSProvider } from "../src/voice/types.js";
+import {
+  sanitizeTextForSpeech,
+  type TTSProvider,
+} from "../src/voice/types.js";
 
 describe("Pipeline de Voz na AssistantSession (STT -> Cérebro -> TTS -> playback_end)", () => {
   afterEach(() => {
@@ -215,12 +220,21 @@ describe("Pipeline de Voz na AssistantSession (STT -> Cérebro -> TTS -> playbac
   });
 });
 
-describe("GoogleCloudTtsProvider (Chirp 3: HD e trava mensal de segurança)", () => {
+describe("GoogleCloudTtsProvider (Chirp 3: HD, sanitização de fala e trava mensal)", () => {
   it("converte nomes curtos para o ID completo pt-BR-Chirp3-HD-*", () => {
     expect(resolveChirp3VoiceName("Leda")).toBe("pt-BR-Chirp3-HD-Leda");
     expect(resolveChirp3VoiceName("pt-BR-Chirp3-HD-Aoede")).toBe(
       "pt-BR-Chirp3-HD-Aoede",
     );
+  });
+
+  it("remove emojis e markdown antes da síntese para a Kiki nunca ler nome de emoji", () => {
+    expect(
+      sanitizeTextForSpeech("Opa! Tudo certo por aqui 😊✨ **Linkin Park** tocando 🎵!"),
+    ).toBe("Opa! Tudo certo por aqui Linkin Park tocando!");
+    expect(
+      sanitizeTextForSpeech("Teste de bandeira 🇧🇷 — com travessão e `código`."),
+    ).toBe("Teste de bandeira, com travessão e código.");
   });
 
   it("bloqueia chamadas antes de ultrapassar a trava mensal configurada", async () => {
@@ -233,6 +247,44 @@ describe("GoogleCloudTtsProvider (Chirp 3: HD e trava mensal de segurança)", ()
       provider.synthesize(
         "Esta frase tem mais de 10 caracteres",
         { voice: "Leda", mode: "playful" },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/Trava de segurança atingida/);
+  });
+
+  it("persiste a cota mensal de caracteres entre reinícios do servidor", async () => {
+    let saved: TtsUsageRecord | null = null;
+    const store: TtsUsageStore = {
+      load: () => saved,
+      save: (rec) => {
+        saved = { ...rec };
+      },
+    };
+
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      year: "numeric",
+      month: "2-digit",
+      timeZone: "America/Los_Angeles",
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === "year")!.value;
+    const m = Number(parts.find((p) => p.type === "month")!.value);
+    saved = {
+      monthKey: `${y}-${m}`,
+      charsUsed: 849_995,
+    };
+
+    // Simula um novo processo carregando o contador salvo em disco
+    const restarted = new GoogleCloudTtsProvider({
+      apiKey: "fake-key",
+      maxMonthlyChars: 850_000,
+      usageStore: store,
+    });
+
+    expect(restarted.getCharsUsed()).toBe(849_995);
+    await expect(
+      restarted.synthesize(
+        "Mais de 5 chars",
+        { voice: "Sulafat", mode: "playful" },
         new AbortController().signal,
       ),
     ).rejects.toThrow(/Trava de segurança atingida/);

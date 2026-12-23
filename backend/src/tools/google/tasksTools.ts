@@ -27,9 +27,58 @@ interface GoogleTaskItem {
   status?: string;
 }
 
+async function fetchTasksForAccount(params: {
+  accountLabel?: string;
+  limit: number;
+  auth: GoogleAuthManager;
+  fetchImpl: typeof fetch;
+  signal: AbortSignal;
+}) {
+  const { account, email, accessToken } = await params.auth.getAccessToken(
+    params.accountLabel,
+    params.signal,
+  );
+
+  const query = new URLSearchParams({
+    showCompleted: "false",
+    maxResults: String(params.limit),
+  });
+
+  const res = await params.fetchImpl(
+    `${TASKS_API_BASE}/lists/@default/tasks?${query.toString()}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: params.signal,
+    },
+  );
+
+  if (!res.ok) {
+    const err = await res.text().catch(() => "");
+    throw new Error(
+      `Google Tasks (${account}) erro HTTP ${res.status}: ${err.slice(0, 140)}`,
+    );
+  }
+
+  const data = (await res.json()) as { items?: GoogleTaskItem[] };
+  const tasks = (data.items ?? [])
+    .filter((t) => Boolean(t.title))
+    .map((t) => ({
+      title: t.title,
+      ...(t.due ? { dueDate: t.due.slice(0, 10) } : {}),
+      ...(t.notes ? { notes: t.notes } : {}),
+    }));
+
+  return {
+    account,
+    email,
+    count: tasks.length,
+    tasks,
+  };
+}
+
 /**
  * Cria as ferramentas do Google Tasks:
- * - `list_tasks`: lista tarefas pendentes;
+ * - `list_tasks`: lista tarefas pendentes (suporta múltiplas contas);
  * - `create_task`: adiciona uma nova tarefa/lembrete na lista padrão.
  */
 export function createGoogleTasksTools(
@@ -53,51 +102,56 @@ export function createGoogleTasksTools(
         },
         account: {
           type: "string",
-          description: "Conta Google opcional: 'pessoal' ou 'faculdade'.",
+          description:
+            "Conta Google opcional: 'pessoal', 'faculdade' ou 'todas'. Omita para consultar todas as contas conectadas.",
         },
       },
     },
     argsSchema: ListTasksArgsSchema,
 
     async execute(args, ctx) {
-      const { account, email, accessToken } = await auth.getAccessToken(
-        args.account,
-        ctx.signal,
-      );
+      const connected = auth.listConnectedAccounts();
+      const target = args.account?.trim().toLowerCase();
 
-      const params = new URLSearchParams({
-        showCompleted: "false",
-        maxResults: String(args.limit),
-      });
-
-      const res = await fetchImpl(
-        `${TASKS_API_BASE}/lists/@default/tasks?${params.toString()}`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          signal: ctx.signal,
-        },
-      );
-
-      if (!res.ok) {
-        const err = await res.text().catch(() => "");
-        throw new Error(`Google Tasks erro HTTP ${res.status}: ${err.slice(0, 140)}`);
+      if (
+        (!target || target === "todas" || target === "ambas") &&
+        connected.length > 1
+      ) {
+        const settled = await Promise.allSettled(
+          connected.map((acc) =>
+            fetchTasksForAccount({
+              accountLabel: acc.account,
+              limit: args.limit,
+              auth,
+              fetchImpl,
+              signal: ctx.signal,
+            }),
+          ),
+        );
+        const accounts = settled.map((res, idx) =>
+          res.status === "fulfilled"
+            ? res.value
+            : {
+                account: connected[idx]!.account,
+                error:
+                  res.reason instanceof Error
+                    ? res.reason.message
+                    : String(res.reason),
+              },
+        );
+        return JSON.stringify({ accounts });
       }
 
-      const data = (await res.json()) as { items?: GoogleTaskItem[] };
-      const tasks = (data.items ?? [])
-        .filter((t) => Boolean(t.title))
-        .map((t) => ({
-          title: t.title,
-          ...(t.due ? { dueDate: t.due.slice(0, 10) } : {}),
-          ...(t.notes ? { notes: t.notes } : {}),
-        }));
-
-      return JSON.stringify({
-        account,
-        email,
-        count: tasks.length,
-        tasks,
+      const single = await fetchTasksForAccount({
+        accountLabel:
+          target === "todas" || target === "ambas" ? undefined : args.account,
+        limit: args.limit,
+        auth,
+        fetchImpl,
+        signal: ctx.signal,
       });
+
+      return JSON.stringify(single);
     },
   };
 

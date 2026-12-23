@@ -134,13 +134,13 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   /** Entrada textual do usuário (usada em testes, CLI, fallback ou frase com wake word). */
   z.object({
     type: z.literal("user_text"),
-    text: z.string().trim().min(1),
+    text: z.string().trim().min(1).max(4_000),
   }),
 
   /** Áudio gravado da fala do usuário (Base64) para transcrição STT no backend. */
   z.object({
     type: z.literal("user_audio"),
-    audioBase64: z.string().min(1),
+    audioBase64: z.string().min(1).max(10_000_000),
     mimeType: z.string().default("audio/webm"),
   }),
 

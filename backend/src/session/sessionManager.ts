@@ -85,6 +85,8 @@ export class AssistantSession {
   private standbyTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly scheduledTimers = new Set<ReturnType<typeof setTimeout>>();
   private activeAbortController: AbortController | null = null;
+  /** Identificador monotônico do turno ativo (evita corridas entre comandos/barge-in). */
+  private activeTurnId = 0;
   private pendingSleepAfterPlayback = false;
   private disposed = false;
 
@@ -210,8 +212,9 @@ export class AssistantSession {
         return;
 
       case "interrupt":
-        // Permite cortar a fala do assistente (barge-in) e voltar direto a ouvir
+        // Permite cortar a fala ou o pensamento do assistente (barge-in) e voltar direto a ouvir
         if (this.state === "speaking" || this.state === "thinking") {
+          this.activeTurnId += 1;
           this.cancelActiveWork();
           this.pendingSleepAfterPlayback = false;
           this.enterListening(true, "interrupt");
@@ -256,6 +259,8 @@ export class AssistantSession {
     }
 
     this.clearTimers();
+    this.activeTurnId += 1;
+    const turnId = this.activeTurnId;
     this.cancelActiveWork();
     this.transition("thinking", "curious", undefined, false, "transcribing");
 
@@ -274,7 +279,7 @@ export class AssistantSession {
         controller.signal,
       );
 
-      if (this.disposed || controller.signal.aborted) return;
+      if (this.isTurnStale(turnId) || controller.signal.aborted) return;
 
       const text = sttResult.text.trim();
       if (!text) {
@@ -284,9 +289,9 @@ export class AssistantSession {
       }
 
       this.emit({ type: "transcript", text });
-      await this.handleUserText(text);
+      await this.handleUserText(text, turnId);
     } catch (err) {
-      if (this.disposed || controller.signal.aborted) return;
+      if (this.isTurnStale(turnId) || controller.signal.aborted) return;
       const message =
         err instanceof Error ? err.message : "Falha na transcrição de áudio.";
       this.transition("error", "confused", undefined, false, "stt_error");
@@ -304,7 +309,10 @@ export class AssistantSession {
    * Processa uma fala/texto do usuário usando o BrainService (LLM + Personalidade + Memória)
    * e, se o cliente suportar áudio, sintetiza a resposta em MP3 via TTSProvider.
    */
-  private async handleUserText(text: string): Promise<void> {
+  private async handleUserText(
+    text: string,
+    inheritedTurnId?: number,
+  ): Promise<void> {
     if (this.state === "sleeping") {
       this.emit({
         type: "error",
@@ -316,6 +324,10 @@ export class AssistantSession {
 
     this.clearTimers();
     this.pendingSleepAfterPlayback = false;
+    const turnId = inheritedTurnId ?? ++this.activeTurnId;
+    if (inheritedTurnId === undefined) {
+      this.cancelActiveWork();
+    }
 
     // Comando explícito de descanso encerra a conversa e vai para 'sleeping'
     if (isSleepCommand(text)) {
@@ -336,8 +348,9 @@ export class AssistantSession {
       const audioSent = await this.maybeSynthesizeAndEmitAudio(
         goodbye,
         currentMode,
+        turnId,
       );
-      if (this.disposed) return;
+      if (this.isTurnStale(turnId)) return;
 
       if (audioSent) {
         this.pendingSleepAfterPlayback = true;
@@ -352,19 +365,23 @@ export class AssistantSession {
       this.transition("thinking", "curious", undefined, false, "processing_text");
     }
 
+    const controller = new AbortController();
+    this.activeAbortController = controller;
+
     try {
-      // 2. Consulta o cérebro (Groq -> Gemini) com suporte a ferramentas e atividade ao vivo
+      // 2. Consulta o cérebro (Groq -> Gemini) com suporte a ferramentas, atividade e cancelamento real
       const turn = await this.brain.respond(text, {
         location: this.location,
+        signal: controller.signal,
         onActivity: (activity, toolName) => {
-          if (this.disposed) return;
+          if (this.isTurnStale(turnId)) return;
           this.transition("thinking", "focused", activity, false, `tool:${toolName}`);
         },
         scheduleTimer: (delayMs, label) => {
           this.scheduleProactiveTimer(delayMs, label);
         },
       });
-      if (this.disposed) return;
+      if (this.isTurnStale(turnId) || controller.signal.aborted) return;
 
       // 3. Emite o texto com o humor, modo e atividade usados
       this.transition(
@@ -388,8 +405,9 @@ export class AssistantSession {
         const audioSent = await this.maybeSynthesizeAndEmitAudio(
           turn.text,
           turn.mode,
+          turnId,
         );
-        if (this.disposed) return;
+        if (this.isTurnStale(turnId)) return;
         if (audioSent) {
           return;
         }
@@ -398,7 +416,7 @@ export class AssistantSession {
       // Sem áudio (CLI de texto ou fallback de TTS): abre a janela de 5s imediatamente
       this.enterListening(true, "follow_up_window");
     } catch (err) {
-      if (this.disposed) return;
+      if (this.isTurnStale(turnId) || controller.signal.aborted) return;
       const message =
         err instanceof Error ? err.message : "Falha inesperada ao consultar a IA.";
 
@@ -409,6 +427,10 @@ export class AssistantSession {
         message,
       });
       this.enterStandby("error_recovery");
+    } finally {
+      if (this.activeAbortController === controller) {
+        this.activeAbortController = null;
+      }
     }
   }
 
@@ -419,6 +441,7 @@ export class AssistantSession {
   private async maybeSynthesizeAndEmitAudio(
     text: string,
     mode: PersonaMode,
+    turnId: number,
   ): Promise<boolean> {
     if (!this.audioEnabled || !this.tts) {
       return false;
@@ -438,7 +461,7 @@ export class AssistantSession {
         controller.signal,
       );
 
-      if (this.disposed || controller.signal.aborted) {
+      if (this.isTurnStale(turnId) || controller.signal.aborted) {
         return false;
       }
 
@@ -450,7 +473,7 @@ export class AssistantSession {
       });
       return true;
     } catch (err) {
-      if (this.disposed || controller.signal.aborted) {
+      if (this.isTurnStale(turnId) || controller.signal.aborted) {
         return false;
       }
       const message =
@@ -516,12 +539,17 @@ export class AssistantSession {
   }
 
   private enterSleeping(reason: string): void {
+    this.activeTurnId += 1;
     this.clearTimers();
     this.cancelActiveWork();
     this.pendingSleepAfterPlayback = false;
     // Ao dormir, solta a trava de personalidade mas mantém as 10 últimas mensagens
     this.brain.onSleep();
     this.transition("sleeping", "tired", undefined, false, reason);
+  }
+
+  private isTurnStale(turnId: number): boolean {
+    return this.disposed || turnId !== this.activeTurnId;
   }
 
   private transition(
@@ -576,7 +604,11 @@ export class AssistantSession {
     if (this.disposed) return;
     const alertText = `Ei Didi! O seu lembrete acabou: ${label}!`;
 
+    this.activeTurnId += 1;
+    const turnId = this.activeTurnId;
     this.clearTimers();
+    this.cancelActiveWork();
+    this.pendingSleepAfterPlayback = false;
     this.transition("speaking", "surprised", "setting_timer", false, "timer_alert");
     this.emit({
       type: "assistant_text",
@@ -591,11 +623,14 @@ export class AssistantSession {
       const audioSent = await this.maybeSynthesizeAndEmitAudio(
         alertText,
         this.brain.currentMode,
+        turnId,
       );
-      if (this.disposed || audioSent) return;
+      if (this.isTurnStale(turnId) || audioSent) return;
     }
 
-    this.enterListening(true, "timer_alert_follow_up");
+    if (!this.isTurnStale(turnId)) {
+      this.enterListening(true, "timer_alert_follow_up");
+    }
   }
 
   /** Deve ser chamado ao encerrar a conexão para evitar vazamento de timers/requests. */

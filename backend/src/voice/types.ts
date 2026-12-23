@@ -121,3 +121,25 @@ export interface TTSProvider {
     signal: AbortSignal,
   ): Promise<TTSResult>;
 }
+
+/**
+ * Remove emojis, marcadores de variação Unicode e markdown simples antes de
+ * enviar texto ao sintetizador de voz, impedindo que o TTS leia "rosto sorridente"
+ * ou "asterisco" caso a LLM desobedeça o prompt.
+ */
+export function sanitizeTextForSpeech(text: string): string {
+  return text
+    // Remove emojis Unicode (pictográficos, bandeiras, variação FE0F, ZWJ 200D e keycaps)
+    .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\uFE0E\uFE0F\u200D\u20E3]/gu, "")
+    // Remove formatação markdown comum preservando o conteúdo interno
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/__(.*?)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[*#_~]/g, "")
+    // Remove travessões longos substituindo por pausa natural
+    .replace(/\s*[—–]\s*/g, ", ")
+    // Normaliza espaços sobrando antes de pontuação
+    .replace(/\s+([,.!?;:])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}

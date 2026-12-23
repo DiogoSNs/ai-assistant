@@ -142,13 +142,13 @@ export function createGmailReadTool(
       const connected = auth.listConnectedAccounts();
       const target = args.account?.trim().toLowerCase();
 
-      // Se pediu "todas" ou omitiu e há mais de uma conta, consulta todas em paralelo
+      // Se pediu "todas" ou omitiu e há mais de uma conta, consulta todas em paralelo com isolamento de falha
       if (
         (!target || target === "todas" || target === "ambas") &&
         connected.length > 1
       ) {
         const perAccountLimit = Math.max(2, Math.ceil(args.limit / connected.length));
-        const results = await Promise.all(
+        const settled = await Promise.allSettled(
           connected.map((acc) =>
             fetchEmailsForAccount({
               accountLabel: acc.account,
@@ -159,6 +159,17 @@ export function createGmailReadTool(
               signal: ctx.signal,
             }),
           ),
+        );
+        const results = settled.map((res, idx) =>
+          res.status === "fulfilled"
+            ? res.value
+            : {
+                account: connected[idx]!.account,
+                error:
+                  res.reason instanceof Error
+                    ? res.reason.message
+                    : String(res.reason),
+              },
         );
         return JSON.stringify({ accounts: results });
       }

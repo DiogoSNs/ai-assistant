@@ -1,5 +1,6 @@
 import {
   DEFAULT_KIKI_VOICE,
+  sanitizeTextForSpeech,
   type TTSProvider,
   type TTSResult,
   type TTSSynthesizeOptions,
@@ -80,6 +81,7 @@ export class GeminiTtsProvider implements TTSProvider {
   ): Promise<TTSResult> {
     const startedAt = Date.now();
     const voice = options.voice || DEFAULT_KIKI_VOICE;
+    const cleanText = sanitizeTextForSpeech(text) || text.trim();
     const errors: string[] = [];
 
     for (const model of this.models) {
@@ -100,8 +102,8 @@ export class GeminiTtsProvider implements TTSProvider {
         body: JSON.stringify({
           contents: [
             {
-              // Envia apenas o texto puro para o modelo nunca ler instruções em voz alta
-              parts: [{ text }],
+              // Envia apenas o texto puro higienizado para o modelo nunca ler instruções ou emojis em voz alta
+              parts: [{ text: cleanText }],
             },
           ],
           generationConfig: {

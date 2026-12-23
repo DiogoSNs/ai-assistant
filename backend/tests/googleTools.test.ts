@@ -5,7 +5,10 @@ import {
   type GoogleTokenMap,
   type GoogleTokenStore,
 } from "../src/integrations/googleAuth.js";
-import { createGoogleCalendarTools } from "../src/tools/google/calendarTools.js";
+import {
+  createGoogleCalendarTools,
+  normalizeCalendarStartIso,
+} from "../src/tools/google/calendarTools.js";
 import { createGmailReadTool } from "../src/tools/google/gmailTools.js";
 import { createGoogleTasksTools } from "../src/tools/google/tasksTools.js";
 
@@ -241,5 +244,101 @@ describe("Ferramentas Google Bloco 3B (Agenda, Gmail R/O e Tasks)", () => {
     );
     expect(createOut.created).toBe(true);
     expect(createOut.title).toBe("Comprar ESP32-S3");
+  });
+
+  it("consulta Agenda e Tasks nas duas contas com isolamento de falha e normaliza ISO sem fuso", async () => {
+    expect(
+      normalizeCalendarStartIso("2026-12-26T14:00:00", "America/Sao_Paulo"),
+    ).toBe("2026-12-26T14:00:00-03:00");
+    expect(
+      normalizeCalendarStartIso("2026-12-26T14:00:00-03:00", "America/Sao_Paulo"),
+    ).toBe("2026-12-26T14:00:00-03:00");
+
+    const store = createMemoryStore({
+      pessoal: {
+        account: "pessoal",
+        email: "didi@gmail.com",
+        accessToken: "tok-pessoal",
+        refreshToken: "ref-1",
+        expiresAt: Date.now() + 600_000,
+        scopes: [],
+      },
+      faculdade: {
+        account: "faculdade",
+        email: "didi@alunos.utfpr.edu.br",
+        accessToken: "tok-faculdade",
+        refreshToken: "ref-2",
+        expiresAt: Date.now() + 600_000,
+        scopes: [],
+      },
+    });
+    const auth = new GoogleAuthManager({
+      clientId: "id",
+      clientSecret: "sec",
+      store,
+    });
+
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      const authHeader = (init?.headers as Record<string, string>)?.Authorization;
+      if (authHeader?.includes("tok-faculdade")) {
+        return jsonResponse({ error: "token revoked" }, 401);
+      }
+      return jsonResponse({
+        items: [
+          {
+            id: "ev-ok",
+            summary: "Dentista",
+            title: "Estudar Redes",
+            start: { dateTime: "2026-12-23T16:00:00-03:00" },
+          },
+        ],
+      });
+    });
+
+    const [listEvents] = createGoogleCalendarTools(auth, fetchMock);
+    const [listTasks] = createGoogleTasksTools(auth, fetchMock);
+
+    const calOut = JSON.parse(await listEvents.execute({ daysAhead: 2 }, ctx));
+    expect(calOut.accounts).toHaveLength(2);
+    expect(calOut.accounts[0].events[0].title).toBe("Dentista");
+    expect(calOut.accounts[1].error).toContain("401");
+
+    const tasksOut = JSON.parse(await listTasks.execute({ limit: 5 }, ctx));
+    expect(tasksOut.accounts).toHaveLength(2);
+    expect(tasksOut.accounts[0].tasks[0].title).toBe("Estudar Redes");
+    expect(tasksOut.accounts[1].error).toContain("401");
+  });
+
+  it("deduplica refresh_token simultâneo para a mesma conta Google", async () => {
+    const store = createMemoryStore({
+      pessoal: {
+        account: "pessoal",
+        email: "didi@gmail.com",
+        accessToken: "expired",
+        refreshToken: "ref-1",
+        expiresAt: Date.now() - 10_000,
+        scopes: [],
+      },
+    });
+    let refreshCalls = 0;
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      refreshCalls += 1;
+      return jsonResponse({ access_token: "fresh-tok", expires_in: 3600 });
+    });
+
+    const auth = new GoogleAuthManager({
+      clientId: "id",
+      clientSecret: "sec",
+      store,
+      fetchImpl: fetchMock,
+    });
+
+    const [a, b] = await Promise.all([
+      auth.getAccessToken("pessoal"),
+      auth.getAccessToken("pessoal"),
+    ]);
+    expect(a.accessToken).toBe("fresh-tok");
+    expect(b.accessToken).toBe("fresh-tok");
+    expect(refreshCalls).toBe(1);
   });
 });

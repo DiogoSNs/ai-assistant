@@ -35,16 +35,26 @@ export class LLMRouter {
   public async generate(
     messages: ChatMessage[],
     tools?: LLMToolSpec[],
+    externalSignal?: AbortSignal,
   ): Promise<LLMGenerationResult> {
     const errors: string[] = [];
 
     for (const provider of this.providers) {
+      if (externalSignal?.aborted) {
+        const abortErr = new Error("Chamada de IA cancelada.");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+
       const startedAt = Date.now();
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      const timeoutController = new AbortController();
+      const timer = setTimeout(() => timeoutController.abort(), this.timeoutMs);
+      const combinedSignal = externalSignal
+        ? AbortSignal.any([timeoutController.signal, externalSignal])
+        : timeoutController.signal;
 
       try {
-        const output = await provider.generate(messages, controller.signal, tools);
+        const output = await provider.generate(messages, combinedSignal, tools);
         return {
           output,
           provider: provider.name,
@@ -52,6 +62,13 @@ export class LLMRouter {
           latencyMs: Date.now() - startedAt,
         };
       } catch (err) {
+        // Se foi cancelamento explícito do turno (barge-in/sleep), não tenta fallback
+        if (externalSignal?.aborted) {
+          const abortErr = new Error("Chamada de IA cancelada.");
+          abortErr.name = "AbortError";
+          throw abortErr;
+        }
+
         const reason =
           err instanceof Error && err.name === "AbortError"
             ? `timeout após ${this.timeoutMs}ms`

@@ -39,6 +39,8 @@ export interface RespondRuntimeOptions {
   onActivity?: (activity: AssistantActivity, toolName: string) => void;
   /** Callback para agendar timers/lembretes na sessão ativa. */
   scheduleTimer?: (delayMs: number, label: string) => void;
+  /** Sinal de cancelamento do turno (ex.: usuário interrompeu ou mandou dormir). */
+  signal?: AbortSignal;
 }
 
 export interface BrainTurnResult {
@@ -156,6 +158,7 @@ export class BrainService {
       const generation = await this.router.generate(
         messages,
         canCallTools ? toolSpecs : undefined,
+        runtime.signal,
       );
 
       totalLatencyMs += generation.latencyMs;
@@ -185,7 +188,7 @@ export class BrainService {
         };
       }
 
-      // Modelo pediu para executar uma ou mais ferramentas
+      // Modelo pediu para executar uma ou mais ferramentas -> executa em paralelo!
       const toolCalls = generation.output.toolCalls;
       messages.push({
         role: "assistant",
@@ -193,37 +196,53 @@ export class BrainService {
         toolCalls,
       });
 
-      for (const call of toolCalls) {
-        toolsUsed.push(call.name);
-        const activity = this.tools?.getActivity(call.name);
-        if (activity) {
-          lastActivity = activity;
-          runtime.onActivity?.(activity, call.name);
-        }
+      const toolResults = await Promise.all(
+        toolCalls.map(async (call) => {
+          toolsUsed.push(call.name);
+          const activity = this.tools?.getActivity(call.name);
+          if (activity) {
+            lastActivity = activity;
+            runtime.onActivity?.(activity, call.name);
+          }
 
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), TOOL_TIMEOUT_MS);
-        let resultText: string;
+          const timeoutController = new AbortController();
+          const timer = setTimeout(
+            () => timeoutController.abort(),
+            TOOL_TIMEOUT_MS,
+          );
+          const toolSignal = runtime.signal
+            ? AbortSignal.any([timeoutController.signal, runtime.signal])
+            : timeoutController.signal;
 
-        try {
-          resultText = this.tools
-            ? await this.tools.execute(call, {
-                location: runtime.location,
-                defaultCity: defaultCity || undefined,
-                timeZone: this.timeZone,
-                scheduleTimer: runtime.scheduleTimer,
-                signal: controller.signal,
-              })
-            : JSON.stringify({ error: "Nenhuma ferramenta registrada." });
-        } finally {
-          clearTimeout(timer);
-        }
+          try {
+            const content = this.tools
+              ? await this.tools.execute(call, {
+                  location: runtime.location,
+                  defaultCity: defaultCity || undefined,
+                  timeZone: this.timeZone,
+                  scheduleTimer: runtime.scheduleTimer,
+                  signal: toolSignal,
+                })
+              : JSON.stringify({ error: "Nenhuma ferramenta registrada." });
+            return { call, content };
+          } finally {
+            clearTimeout(timer);
+          }
+        }),
+      );
 
+      if (runtime.signal?.aborted) {
+        const abortErr = new Error("Turno cancelado durante execução de ferramentas.");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+
+      for (const { call, content } of toolResults) {
         messages.push({
           role: "tool",
           toolCallId: call.id,
           toolName: call.name,
-          content: resultText,
+          content,
         });
       }
     }

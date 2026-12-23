@@ -25,14 +25,24 @@ interface GeoPoint {
   label: string;
 }
 
+function normalizeGeo(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
 /** Resolve o nome de uma cidade para coordenadas via Open-Meteo Geocoding (grátis, sem chave). */
 async function geocodeCity(
   cityQuery: string,
   signal: AbortSignal,
 ): Promise<GeoPoint> {
-  // Open-Meteo funciona melhor com apenas o nome da cidade sem ", Estado"
-  const cleanName = cityQuery.split(",")[0]?.trim() || cityQuery;
-  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanName)}&count=1&language=pt&format=json`;
+  // Open-Meteo busca melhor pelo nome puro da cidade; usamos o restante (estado/país) para desambiguar
+  const [rawCity, ...restParts] = cityQuery.split(",");
+  const cleanName = rawCity?.trim() || cityQuery;
+  const regionHint = normalizeGeo(restParts.join(" "));
+  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanName)}&count=5&language=pt&format=json`;
 
   const response = await fetch(url, { signal });
   if (!response.ok) {
@@ -44,15 +54,28 @@ async function geocodeCity(
       name: string;
       admin1?: string;
       country?: string;
+      country_code?: string;
       latitude: number;
       longitude: number;
     }>;
   };
 
-  const hit = data.results?.[0];
-  if (!hit) {
+  const results = data.results ?? [];
+  if (results.length === 0) {
     throw new Error(`Não encontrei a cidade "${cityQuery}".`);
   }
+
+  // 1. Se o usuário informou estado/país (ex.: "Toledo, Paraná"), prioriza correspondência de região
+  // 2. Caso contrário, prioriza cidades no Brasil (evita "Toledo" cair na Espanha)
+  const hit =
+    (regionHint
+      ? results.find((r) => {
+          const haystack = normalizeGeo(`${r.admin1 ?? ""} ${r.country ?? ""}`);
+          return haystack.includes(regionHint);
+        })
+      : undefined) ??
+    results.find((r) => r.country_code?.toUpperCase() === "BR") ??
+    results[0]!;
 
   const label = [hit.name, hit.admin1].filter(Boolean).join(", ");
   return {

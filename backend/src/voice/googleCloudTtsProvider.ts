@@ -1,24 +1,75 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import type { PersonaMode } from "../protocol/messages.js";
 import {
   DEFAULT_KIKI_VOICE,
+  sanitizeTextForSpeech,
   type TTSProvider,
   type TTSResult,
   type TTSSynthesizeOptions,
 } from "./types.js";
+
+export interface TtsUsageRecord {
+  monthKey: string;
+  charsUsed: number;
+}
+
+/** Interface abstrata de persistência da cota mensal (arquivo local -> KV na Etapa 6). */
+export interface TtsUsageStore {
+  load(): TtsUsageRecord | null;
+  save(record: TtsUsageRecord): void;
+}
+
+/** Persistência local em `backend/data/tts-usage.json` (protegido pelo .gitignore). */
+export class FileTtsUsageStore implements TtsUsageStore {
+  private readonly filePath: string;
+
+  constructor(
+    filePath: string = resolve(process.cwd(), "data", "tts-usage.json"),
+  ) {
+    this.filePath = filePath;
+  }
+
+  public load(): TtsUsageRecord | null {
+    try {
+      const raw = readFileSync(this.filePath, "utf-8");
+      const parsed = JSON.parse(raw) as Partial<TtsUsageRecord>;
+      if (
+        typeof parsed.monthKey === "string" &&
+        typeof parsed.charsUsed === "number" &&
+        Number.isFinite(parsed.charsUsed)
+      ) {
+        return { monthKey: parsed.monthKey, charsUsed: parsed.charsUsed };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  public save(record: TtsUsageRecord): void {
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    writeFileSync(this.filePath, JSON.stringify(record, null, 2), "utf-8");
+  }
+}
 
 export interface GoogleCloudTtsProviderOptions {
   apiKey: string;
   /** Código de idioma BCP-47 (padrão: pt-BR). */
   languageCode?: string;
   /**
-   * Trava de segurança de caracteres por execução/mês abaixo do free tier
+   * Trava de segurança de caracteres por mês abaixo do free tier
    * oficial de 1.000.000 caracteres/mês do Chirp 3: HD (padrão: 850.000).
    */
   maxMonthlyChars?: number;
+  /** Store opcional para persistir o contador mensal entre reinícios do servidor. */
+  usageStore?: TtsUsageStore;
 }
 
 const CLOUD_TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize";
 const DEFAULT_MAX_MONTHLY_CHARS = 850_000;
+/** Trava por frase individual para impedir que uma resposta longa anômala queime cota. */
+const MAX_CHARS_PER_UTTERANCE = 1_200;
 
 /**
  * Velocidade de fala (`speakingRate`) adaptada aos 5 modos da Kiki.
@@ -60,6 +111,7 @@ export class GoogleCloudTtsProvider implements TTSProvider {
   private readonly apiKey: string;
   private readonly languageCode: string;
   private readonly maxMonthlyChars: number;
+  private readonly usageStore?: TtsUsageStore;
   private charsUsedInCurrentMonth = 0;
   private currentMonthKey = GoogleCloudTtsProvider.getMonthKey();
 
@@ -67,17 +119,39 @@ export class GoogleCloudTtsProvider implements TTSProvider {
     this.apiKey = options.apiKey;
     this.languageCode = options.languageCode ?? "pt-BR";
     this.maxMonthlyChars = options.maxMonthlyChars ?? DEFAULT_MAX_MONTHLY_CHARS;
+    this.usageStore = options.usageStore;
+
+    // Restaura contador persistido do mês atual para sobreviver a reinícios
+    const saved = this.usageStore?.load();
+    if (saved && saved.monthKey === this.currentMonthKey) {
+      this.charsUsedInCurrentMonth = Math.max(0, saved.charsUsed);
+    }
   }
 
+  /**
+   * Usa o fuso de faturamento oficial do Google Cloud (America/Los_Angeles)
+   * para o reset mensal ficar sincronizado com o relógio real de cobrança.
+   */
   private static getMonthKey(): string {
-    const now = new Date();
-    return `${now.getUTCFullYear()}-${now.getUTCMonth() + 1}`;
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      year: "numeric",
+      month: "2-digit",
+      timeZone: "America/Los_Angeles",
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === "year")?.value ?? String(new Date().getUTCFullYear());
+    const m = parts.find((p) => p.type === "month")?.value ?? String(new Date().getUTCMonth() + 1);
+    return `${y}-${Number(m)}`;
   }
 
-  /** Retorna quantos caracteres já foram sintetizados neste mês pelo processo atual. */
+  /** Retorna quantos caracteres já foram sintetizados neste mês (persistido em disco). */
   public getCharsUsed(): number {
     this.resetIfNewMonth();
     return this.charsUsedInCurrentMonth;
+  }
+
+  /** Limite mensal configurado abaixo do free tier de 1M caracteres. */
+  public getMaxMonthlyChars(): number {
+    return this.maxMonthlyChars;
   }
 
   private resetIfNewMonth(): void {
@@ -85,6 +159,7 @@ export class GoogleCloudTtsProvider implements TTSProvider {
     if (key !== this.currentMonthKey) {
       this.currentMonthKey = key;
       this.charsUsedInCurrentMonth = 0;
+      this.usageStore?.save({ monthKey: key, charsUsed: 0 });
     }
   }
 
@@ -95,12 +170,28 @@ export class GoogleCloudTtsProvider implements TTSProvider {
   ): Promise<TTSResult> {
     this.resetIfNewMonth();
 
-    // Trava rígida de segurança para nunca ultrapassar o free tier de 1M caracteres/mês
-    if (this.charsUsedInCurrentMonth + text.length > this.maxMonthlyChars) {
+    const cleanedText = sanitizeTextForSpeech(text);
+    const baseText = cleanedText || text.trim();
+    const safeText =
+      baseText.length > MAX_CHARS_PER_UTTERANCE
+        ? `${baseText.slice(0, MAX_CHARS_PER_UTTERANCE).trimEnd()}...`
+        : baseText;
+
+    // Mede em bytes UTF-8 (conservador: em pt-BR com acentos é >= text.length, alinhado ao billing do Google)
+    const billableUnits = Buffer.byteLength(safeText, "utf8");
+
+    // Trava rígida de segurança reservada ANTES do fetch (bloqueia corridas simultâneas)
+    if (this.charsUsedInCurrentMonth + billableUnits > this.maxMonthlyChars) {
       throw new Error(
-        `Trava de segurança atingida (${this.charsUsedInCurrentMonth}/${this.maxMonthlyChars} caracteres no mês).`,
+        `Trava de segurança atingida (${this.charsUsedInCurrentMonth}/${this.maxMonthlyChars} bytes no mês).`,
       );
     }
+
+    this.charsUsedInCurrentMonth += billableUnits;
+    this.usageStore?.save({
+      monthKey: this.currentMonthKey,
+      charsUsed: this.charsUsedInCurrentMonth,
+    });
 
     const startedAt = Date.now();
     const voiceName = resolveChirp3VoiceName(
@@ -109,27 +200,49 @@ export class GoogleCloudTtsProvider implements TTSProvider {
     );
     const speakingRate = MODE_SPEAKING_RATE[options.mode];
 
-    const response = await fetch(CLOUD_TTS_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": this.apiKey,
-      },
-      body: JSON.stringify({
-        input: { text },
-        voice: {
-          languageCode: this.languageCode,
-          name: voiceName,
+    let response: Response;
+    try {
+      response = await fetch(CLOUD_TTS_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": this.apiKey,
         },
-        audioConfig: {
-          audioEncoding: "MP3",
-          speakingRate,
-        },
-      }),
-      signal,
-    });
+        body: JSON.stringify({
+          input: { text: safeText },
+          voice: {
+            languageCode: this.languageCode,
+            name: voiceName,
+          },
+          audioConfig: {
+            audioEncoding: "MP3",
+            speakingRate,
+          },
+        }),
+        signal,
+      });
+    } catch (err) {
+      // Falha local/rede antes de o Google faturar -> devolve a reserva
+      this.charsUsedInCurrentMonth = Math.max(
+        0,
+        this.charsUsedInCurrentMonth - billableUnits,
+      );
+      this.usageStore?.save({
+        monthKey: this.currentMonthKey,
+        charsUsed: this.charsUsedInCurrentMonth,
+      });
+      throw err;
+    }
 
     if (!response.ok) {
+      this.charsUsedInCurrentMonth = Math.max(
+        0,
+        this.charsUsedInCurrentMonth - billableUnits,
+      );
+      this.usageStore?.save({
+        monthKey: this.currentMonthKey,
+        charsUsed: this.charsUsedInCurrentMonth,
+      });
       const errorText = await response.text().catch(() => "");
       throw new Error(
         `Google Cloud TTS erro ${response.status}: ${errorText.slice(0, 200)}`,
@@ -140,8 +253,6 @@ export class GoogleCloudTtsProvider implements TTSProvider {
     if (!data.audioContent) {
       throw new Error("Google Cloud TTS não retornou audioContent.");
     }
-
-    this.charsUsedInCurrentMonth += text.length;
 
     return {
       audio: Uint8Array.from(Buffer.from(data.audioContent, "base64")),

@@ -52,8 +52,9 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
 
 /** Comandos explícitos para o usuário limpar a memória recente quando quiser. */
 const CLEAR_MEMORY_PATTERNS = [
-  /\b(?:kiki[,!\s]+)?apagar\b/i,
-  /\b(?:kiki[,!\s]+)?esquec(?:er|a)\s+isso\b/i,
+  /^\s*(?:kiki[,!\s]+)?apagar(?:\s+(?:a\s+)?(?:conversa|mem[oó]ria|hist[oó]rico))?\s*[.!?]*$/i,
+  /\b(?:apagar|limpar)\s+(?:a\s+)?(?:conversa|mem[oó]ria\s+recente|hist[oó]rico)\b/i,
+  /\b(?:kiki[,!\s]+)?esquec(?:er|a)\s+(?:isso|essa\s+conversa)\b/i,
   /\b(?:kiki[,!\s]+)?nova\s+conversa\b/i,
 ];
 

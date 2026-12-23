@@ -100,6 +100,11 @@ export class GoogleAuthManager {
     string,
     { account: string; createdAt: number }
   >();
+  /** Evita múltiplos refresh_token simultâneos para a mesma conta (ex.: Agenda + Gmail em paralelo). */
+  private readonly inFlightRefreshes = new Map<
+    string,
+    Promise<{ account: string; email?: string; accessToken: string }>
+  >();
 
   constructor(options: GoogleAuthManagerOptions) {
     this.clientId = options.clientId?.trim() ?? "";
@@ -271,39 +276,53 @@ export class GoogleAuthManager {
       throw new Error("Google OAuth não configurado para renovar o token.");
     }
 
-    const refreshRes = await this.fetchImpl(GOOGLE_TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: this.clientId,
-        client_secret: this.clientSecret,
-        refresh_token: record.refreshToken,
-        grant_type: "refresh_token",
-      }),
-      signal,
-    });
-
-    if (!refreshRes.ok) {
-      const errText = await refreshRes.text().catch(() => "");
-      throw new Error(
-        `Falha ao renovar token da conta "${record.account}" (HTTP ${refreshRes.status}): ${errText.slice(0, 150)}`,
-      );
+    const existingRefresh = this.inFlightRefreshes.get(record.account);
+    if (existingRefresh) {
+      return existingRefresh;
     }
 
-    const refreshed = (await refreshRes.json()) as {
-      access_token: string;
-      expires_in: number;
-    };
+    const refreshPromise = (async () => {
+      const refreshRes = await this.fetchImpl(GOOGLE_TOKEN_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: this.clientId,
+          client_secret: this.clientSecret,
+          refresh_token: record.refreshToken,
+          grant_type: "refresh_token",
+        }),
+        signal,
+      });
 
-    record.accessToken = refreshed.access_token;
-    record.expiresAt = Date.now() + refreshed.expires_in * 1000;
-    map[record.account] = record;
-    this.store.save(map);
+      if (!refreshRes.ok) {
+        const errText = await refreshRes.text().catch(() => "");
+        throw new Error(
+          `Falha ao renovar token da conta "${record.account}" (HTTP ${refreshRes.status}): ${errText.slice(0, 150)}`,
+        );
+      }
 
-    return {
-      account: record.account,
-      email: record.email,
-      accessToken: record.accessToken,
-    };
+      const refreshed = (await refreshRes.json()) as {
+        access_token: string;
+        expires_in: number;
+      };
+
+      const latestMap = this.store.load();
+      const target = latestMap[record.account] ?? record;
+      target.accessToken = refreshed.access_token;
+      target.expiresAt = Date.now() + refreshed.expires_in * 1000;
+      latestMap[record.account] = target;
+      this.store.save(latestMap);
+
+      return {
+        account: target.account,
+        email: target.email,
+        accessToken: target.accessToken,
+      };
+    })().finally(() => {
+      this.inFlightRefreshes.delete(record.account);
+    });
+
+    this.inFlightRefreshes.set(record.account, refreshPromise);
+    return refreshPromise;
   }
 }
