@@ -1,6 +1,6 @@
-import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { createSignedState, readSignedState } from "../security/signedState.js";
 
 // ============================================================================
 // Gerenciador OAuth 2.0 do Spotify Web API (Controle Completo — Premium)
@@ -91,7 +91,6 @@ export class SpotifyAuthManager {
   private readonly redirectUri: string;
   private readonly store: SpotifyTokenStore;
   private readonly fetchImpl: typeof fetch;
-  private readonly pendingStates = new Map<string, number>();
   /** Evita múltiplos refresh_token simultâneos que poderiam rotacionar e invalidar um ao outro. */
   private inFlightRefresh: Promise<string> | null = null;
 
@@ -144,14 +143,7 @@ export class SpotifyAuthManager {
       );
     }
 
-    const state = randomBytes(16).toString("hex");
-    this.pendingStates.set(state, Date.now());
-
-    for (const [key, createdAt] of this.pendingStates.entries()) {
-      if (Date.now() - createdAt > 15 * 60_000) {
-        this.pendingStates.delete(key);
-      }
-    }
+    const state = createSignedState("spotify", this.clientSecret);
 
     const params = new URLSearchParams({
       client_id: this.clientId,
@@ -169,12 +161,11 @@ export class SpotifyAuthManager {
     code: string,
     state: string,
   ): Promise<{ displayName?: string; userId?: string }> {
-    if (!this.pendingStates.has(state)) {
+    if (readSignedState(state, this.clientSecret) !== "spotify") {
       throw new Error(
         "Estado OAuth do Spotify inválido ou expirado. Tente conectar novamente.",
       );
     }
-    this.pendingStates.delete(state);
 
     const tokenRes = await this.fetchImpl(SPOTIFY_TOKEN_URL, {
       method: "POST",

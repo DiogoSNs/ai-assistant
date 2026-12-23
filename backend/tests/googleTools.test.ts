@@ -88,6 +88,29 @@ describe("Ferramentas Google Bloco 3B (Agenda, Gmail R/O e Tasks)", () => {
     signal: new AbortController().signal,
   };
 
+  it("conclui o login mesmo após reinício do servidor e recusa state adulterado", async () => {
+    const options = {
+      clientId: "id",
+      clientSecret: "segredo",
+      store: { load: () => ({}), save: () => {} },
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600 }),
+        )) as typeof fetch,
+    };
+    const state = new URL(
+      new GoogleAuthManager(options).createAuthorizationUrl("faculdade"),
+    ).searchParams.get("state")!;
+
+    const restarted = new GoogleAuthManager(options);
+    await expect(restarted.handleCallback("code", state)).resolves.toMatchObject({
+      account: "faculdade",
+    });
+    await expect(restarted.handleCallback("code", `${state}x`)).rejects.toThrow(
+      /inválido/,
+    );
+  });
+
   it("lista e cria eventos na Google Agenda", async () => {
     const store = createMemoryStore({
       pessoal: {

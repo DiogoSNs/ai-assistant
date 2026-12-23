@@ -1,6 +1,6 @@
-import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { createSignedState, readSignedState } from "../security/signedState.js";
 
 // ============================================================================
 // Gerenciador OAuth 2.0 Multi-Contas do Google (Agenda, Gmail R/O e Tasks)
@@ -95,11 +95,6 @@ export class GoogleAuthManager {
   private readonly redirectUri: string;
   private readonly store: GoogleTokenStore;
   private readonly fetchImpl: typeof fetch;
-  /** Mapa temporário de `state` anti-CSRF -> rótulo da conta sendo conectada. */
-  private readonly pendingStates = new Map<
-    string,
-    { account: string; createdAt: number }
-  >();
   /** Evita múltiplos refresh_token simultâneos para a mesma conta (ex.: Agenda + Gmail em paralelo). */
   private readonly inFlightRefreshes = new Map<
     string,
@@ -140,15 +135,7 @@ export class GoogleAuthManager {
     }
 
     const account = normalizeAccountLabel(accountLabel);
-    const state = randomBytes(16).toString("hex");
-    this.pendingStates.set(state, { account, createdAt: Date.now() });
-
-    // Limpa states antigos (> 15 min)
-    for (const [key, val] of this.pendingStates.entries()) {
-      if (Date.now() - val.createdAt > 15 * 60_000) {
-        this.pendingStates.delete(key);
-      }
-    }
+    const state = createSignedState(`google:${account}`, this.clientSecret);
 
     const params = new URLSearchParams({
       client_id: this.clientId,
@@ -168,13 +155,13 @@ export class GoogleAuthManager {
     code: string,
     state: string,
   ): Promise<{ account: string; email?: string }> {
-    const pending = this.pendingStates.get(state);
-    if (!pending) {
+    const signed = readSignedState(state, this.clientSecret);
+    const account = signed?.startsWith("google:") ? signed.slice(7) : "";
+    if (!account) {
       throw new Error(
         "Estado OAuth inválido ou expirado. Tente iniciar o login novamente.",
       );
     }
-    this.pendingStates.delete(state);
 
     const tokenRes = await this.fetchImpl(GOOGLE_TOKEN_URL, {
       method: "POST",
@@ -203,7 +190,7 @@ export class GoogleAuthManager {
     };
 
     const existing = this.store.load();
-    const prev = existing[pending.account];
+    const prev = existing[account];
     const refreshToken = tokenData.refresh_token ?? prev?.refreshToken ?? "";
     if (!refreshToken) {
       throw new Error(
@@ -225,8 +212,8 @@ export class GoogleAuthManager {
       // Opcional
     }
 
-    existing[pending.account] = {
-      account: pending.account,
+    existing[account] = {
+      account,
       email,
       accessToken: tokenData.access_token,
       refreshToken,
@@ -237,7 +224,7 @@ export class GoogleAuthManager {
     };
     this.store.save(existing);
 
-    return { account: pending.account, email };
+    return { account, email };
   }
 
   /**
