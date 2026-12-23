@@ -4,5 +4,8 @@ dist/
 .env.local
 backend/data/profile.json
 backend/data/google-tokens.json
+backend/data/spotify-tokens.json
+backend/data/notes.json
+backend/data/tts-usage.json
 *.log
 .DS_Store

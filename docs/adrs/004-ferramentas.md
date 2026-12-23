@@ -23,8 +23,9 @@ Dar à Kiki acesso ao mundo em tempo real e às contas pessoais do Didi mantendo
   - **Google Agenda** (consultar compromissos e criar eventos por voz);
   - **Gmail** (**somente leitura**, com suporte a múltiplas contas: pessoal e faculdade);
   - **Google Tasks** (consultar e criar tarefas).
-- **Bloco 3C (Música):**
-  - **Spotify Web API** (conta Premium Estudante — tocar, pausar, pular faixa e consultar música atual).
+- **Bloco 3C (Música + Memória Longa):**
+  - **Spotify Web API** (conta Premium Estudante): música atual + dispositivos, controles completos (play, pause, próxima, anterior, volume, shuffle, repeat, curtir atual, trocar dispositivo), buscar e tocar ou colocar na fila (incluindo playlists pessoais) e salvar música atual em playlist;
+  - **Memória Longa local (`backend/data/notes.json`, fora do Git):** ferramentas `remember_note`, `recall_notes` e `forget_note` para a Kiki guardar e recuperar fatos/lembretes persistentes entre dias.
 
 ### 2. Fora de Escopo (Decisão Consciente)
 - **WhatsApp:** ligações não têm API oficial e envio em conta pessoal depende de soluções não-oficiais que exigem container 24/7 e oferecem risco à conta pessoal; mantido fora da Etapa 3.

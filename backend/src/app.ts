@@ -3,6 +3,7 @@ import type { UpgradeWebSocket } from "hono/ws";
 import { z } from "zod";
 import type { BrainService } from "./brain/brainService.js";
 import type { GoogleAuthManager } from "./integrations/googleAuth.js";
+import type { SpotifyAuthManager } from "./integrations/spotifyAuth.js";
 import {
   ClientMessageSchema,
   PROTOCOL_VERSION,
@@ -37,6 +38,8 @@ export interface RegisterRoutesOptions {
   voiceTestHtml?: string | (() => string | undefined);
   /** Gerenciador opcional de OAuth 2.0 do Google (Agenda, Gmail, Tasks). */
   googleAuth?: GoogleAuthManager;
+  /** Gerenciador opcional de OAuth 2.0 do Spotify Premium (Bloco 3C). */
+  spotifyAuth?: SpotifyAuthManager;
 }
 
 const TtsPreviewBodySchema = z.object({
@@ -49,6 +52,16 @@ const TtsPreviewBodySchema = z.object({
   voice: z.string().min(1).default(DEFAULT_KIKI_VOICE),
   mode: PersonaModeSchema.default("playful"),
 });
+
+/** Escapa caracteres HTML para evitar XSS em páginas de callback OAuth. */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 /**
  * Registra as rotas HTTP e WebSocket do Cérebro em uma instância Hono.
@@ -68,10 +81,18 @@ export function registerRoutes(
     defaultVoice,
     voiceTestHtml,
     googleAuth,
+    spotifyAuth,
   }: RegisterRoutesOptions,
 ): Hono {
   // Endpoint simples de monitoramento e verificação de saúde do serviço
   app.get("/health", (c) => {
+    const quotaProvider = tts as
+      | (TTSProvider & {
+          getCharsUsed?: () => number;
+          getMaxMonthlyChars?: () => number;
+        })
+      | undefined;
+
     return c.json({
       status: "ok",
       service: "ai-assistant-brain",
@@ -80,6 +101,12 @@ export function registerRoutes(
         stt: stt?.name ?? null,
         tts: tts?.name ?? null,
         defaultVoice: defaultVoice ?? DEFAULT_KIKI_VOICE,
+        ...(quotaProvider?.getCharsUsed
+          ? {
+              ttsCharsUsedThisMonth: quotaProvider.getCharsUsed(),
+              ttsMaxMonthlyChars: quotaProvider.getMaxMonthlyChars?.(),
+            }
+          : {}),
       },
     });
   });
@@ -178,7 +205,7 @@ export function registerRoutes(
       return c.html(
         `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
           <h2>Autorização cancelada</h2>
-          <p>O Google retornou: <code>${errorParam}</code></p>
+          <p>O Google retornou: <code>${escapeHtml(errorParam)}</code></p>
           <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
         </body></html>`,
         400,
@@ -196,7 +223,7 @@ export function registerRoutes(
       return c.html(
         `<html><body style="font-family:system-ui;background:#0f1117;color:#e6ebf5;padding:32px;">
           <h2 style="color:#86efac;">Conta Google conectada com sucesso!</h2>
-          <p>Perfil: <strong>${linked.account}</strong> (${linked.email ?? "e-mail conectado"})</p>
+          <p>Perfil: <strong>${escapeHtml(linked.account)}</strong> (${escapeHtml(linked.email ?? "e-mail conectado")})</p>
           <p>A Kiki agora tem acesso à sua <strong>Google Agenda</strong>, <strong>Google Tasks</strong> e <strong>Gmail (somente leitura)</strong>.</p>
           <p><a href="/voice" style="color:#8b7bff;font-weight:600;">Voltar para o Voice Studio</a></p>
         </body></html>`,
@@ -206,8 +233,86 @@ export function registerRoutes(
       return c.html(
         `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
           <h2>Erro ao conectar conta Google</h2>
-          <p>${msg}</p>
+          <p>${escapeHtml(msg)}</p>
           <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
+        </body></html>`,
+        500,
+      );
+    }
+  });
+
+  // ==========================================================================
+  // Rotas OAuth 2.0 do Spotify (Bloco 3C: Controle Completo — Premium)
+  // ==========================================================================
+
+  app.get("/auth/spotify/status", (c) => {
+    if (!spotifyAuth) {
+      return c.json({ configured: false, connected: false });
+    }
+    return c.json(spotifyAuth.getStatus());
+  });
+
+  app.get("/auth/spotify/start", (c) => {
+    if (!spotifyAuth || !spotifyAuth.isConfigured()) {
+      return c.html(
+        `<html><body style="font-family:system-ui;background:#0f1117;color:#eee;padding:32px;">
+          <h2>Spotify OAuth ainda não configurado</h2>
+          <p>Preencha <code>SPOTIFY_CLIENT_ID</code> e <code>SPOTIFY_CLIENT_SECRET</code> no arquivo <code>backend/.env</code> e reinicie o servidor.</p>
+          <p><a href="/voice" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
+        </body></html>`,
+        503,
+      );
+    }
+    return c.redirect(spotifyAuth.createAuthorizationUrl());
+  });
+
+  app.get("/auth/spotify/callback", async (c) => {
+    if (!spotifyAuth) {
+      return c.text("Spotify OAuth não habilitado.", 503);
+    }
+
+    const reqUrl = new URL(c.req.url);
+    const voiceBackUrl =
+      reqUrl.hostname === "127.0.0.1"
+        ? `${reqUrl.protocol}//localhost:${reqUrl.port || "3001"}/voice`
+        : "/voice";
+
+    const errorParam = c.req.query("error");
+    if (errorParam) {
+      return c.html(
+        `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
+          <h2>Autorização do Spotify cancelada</h2>
+          <p>O Spotify retornou: <code>${escapeHtml(errorParam)}</code></p>
+          <p><a href="${escapeHtml(voiceBackUrl)}" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
+        </body></html>`,
+        400,
+      );
+    }
+
+    const code = c.req.query("code");
+    const state = c.req.query("state");
+    if (!code || !state) {
+      return c.text("Parâmetros code/state ausentes no callback do Spotify.", 400);
+    }
+
+    try {
+      const linked = await spotifyAuth.handleCallback(code, state);
+      return c.html(
+        `<html><body style="font-family:system-ui;background:#0f1117;color:#e6ebf5;padding:32px;">
+          <h2 style="color:#86efac;">Spotify conectado com sucesso!</h2>
+          <p>Conta: <strong>${escapeHtml(linked.displayName ?? linked.userId ?? "Spotify Premium")}</strong></p>
+          <p>A Kiki agora consegue tocar músicas, colocar na fila, curtir faixas, mudar volume, trocar dispositivo e gerenciar playlists!</p>
+          <p><a href="${escapeHtml(voiceBackUrl)}" style="color:#8b7bff;font-weight:600;">Voltar para o Voice Studio</a></p>
+        </body></html>`,
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Erro ao concluir OAuth do Spotify.";
+      return c.html(
+        `<html><body style="font-family:system-ui;background:#0f1117;color:#fda4af;padding:32px;">
+          <h2>Erro ao conectar Spotify</h2>
+          <p>${escapeHtml(msg)}</p>
+          <p><a href="${escapeHtml(voiceBackUrl)}" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
         </body></html>`,
         500,
       );
@@ -223,7 +328,11 @@ export function registerRoutes(
       return {
         onOpen(_event, ws) {
           const send = (message: ServerMessage) => {
-            ws.send(JSON.stringify(message));
+            try {
+              ws.send(JSON.stringify(message));
+            } catch {
+              // Ignora envio tardio se o socket fechou no meio de uma resposta assíncrona
+            }
           };
           session = new AssistantSession(send, {
             config: sessionConfig,

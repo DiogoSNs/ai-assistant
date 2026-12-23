@@ -534,6 +534,20 @@
             Agenda (ler/criar), Google Tasks (ler/criar) e Gmail (somente leitura).
           </p>
         </section>
+
+        <!-- Spotify (Bloco 3C: Controle Completo Premium) -->
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">Spotify Premium (Bloco 3C)</h2>
+            <span id="lbl-spotify-status" class="card-sub">verificando...</span>
+          </div>
+          <div class="btn-grid">
+            <button id="btn-spotify-connect" class="success btn-full" type="button">Conectar Spotify</button>
+          </div>
+          <p id="lbl-spotify-info" class="hint" style="margin-top:10px;">
+            Play/pause, fila, curtir música atual, volume, trocar dispositivo e playlists.
+          </p>
+        </section>
       </div>
 
       <!-- Coluna Direita: Conversa + Log Técnico -->
@@ -599,6 +613,9 @@
     const lblGoogleAccounts = $("lbl-google-accounts");
     const btnGooglePessoal = $("btn-google-pessoal");
     const btnGoogleFaculdade = $("btn-google-faculdade");
+    const lblSpotifyStatus = $("lbl-spotify-status");
+    const lblSpotifyInfo = $("lbl-spotify-info");
+    const btnSpotifyConnect = $("btn-spotify-connect");
 
     const voiceSelect = $("voice-select");
     const previewMode = $("preview-mode");
@@ -1161,10 +1178,20 @@
         return;
       }
       stopAudioPlayback();
+      // Evita que o microfone da janela de 5s grave a própria voz do fallback do navegador
+      stopRecording(true);
+      stopPassiveWakeWord();
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = "pt-BR";
-      utter.onend = () => sendWs({ type: "playback_end" });
-      utter.onerror = () => sendWs({ type: "playback_end" });
+      const finish = () => {
+        if (currentState === "speaking") {
+          sendWs({ type: "playback_end" });
+        } else if (currentState === "listening") {
+          startRecording(true);
+        }
+      };
+      utter.onend = finish;
+      utter.onerror = finish;
       window.speechSynthesis.speak(utter);
     }
 
@@ -1381,6 +1408,9 @@
       const text = txtInput.value.trim();
       if (!text) return;
       txtInput.value = "";
+      stopAudioPlayback();
+      stopRecording(true);
+      stopPassiveWakeWord();
       addChatMessage("didi", text, "texto");
       if (currentState === "sleeping") sendWs({ type: "wake" });
       if (currentState === "standby" || currentState === "sleeping") {
@@ -1436,8 +1466,38 @@
       window.location.href = "/auth/google/start?account=faculdade";
     });
 
+    async function refreshSpotifyStatus() {
+      try {
+        const res = await fetch("/auth/spotify/status");
+        const data = await res.json();
+        if (!data.configured) {
+          lblSpotifyStatus.textContent = "aguardando .env";
+          btnSpotifyConnect.disabled = true;
+          lblSpotifyInfo.textContent =
+            "Configure SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET no backend/.env para conectar.";
+          return;
+        }
+        btnSpotifyConnect.disabled = false;
+        if (data.connected) {
+          lblSpotifyStatus.textContent = "conectado";
+          btnSpotifyConnect.textContent = "Reconectar Spotify";
+          lblSpotifyInfo.textContent = `Conectado como: ${data.displayName || "Spotify Premium"}. Abra o Spotify no PC ou celular para tocar!`;
+        } else {
+          lblSpotifyStatus.textContent = "pronto para conectar";
+          lblSpotifyInfo.textContent = "Clique acima para autorizar sua conta Spotify Premium.";
+        }
+      } catch {
+        lblSpotifyStatus.textContent = "erro ao checar";
+      }
+    }
+
+    btnSpotifyConnect.addEventListener("click", () => {
+      window.location.href = "/auth/spotify/start";
+    });
+
     connectWs();
     refreshGoogleStatus();
+    refreshSpotifyStatus();
   </script>
 </body>
 </html>

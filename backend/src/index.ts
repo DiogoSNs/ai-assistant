@@ -8,6 +8,7 @@ import { BrainService } from "./brain/brainService.js";
 import {
   createGoogleAuthFromEnv,
   createRouterFromEnv,
+  createSpotifyAuthFromEnv,
   createToolsFromEnv,
   createVoiceProvidersFromEnv,
   loadLocalEnv,
@@ -28,7 +29,12 @@ const profile = loadUserProfile();
 const { router, activeProviders } = createRouterFromEnv();
 const { stt, tts, defaultVoice } = createVoiceProvidersFromEnv();
 const googleAuth = createGoogleAuthFromEnv();
-const { tools, activeTools } = createToolsFromEnv(process.env, googleAuth);
+const spotifyAuth = createSpotifyAuthFromEnv();
+const { tools, activeTools } = createToolsFromEnv(
+  process.env,
+  googleAuth,
+  spotifyAuth,
+);
 
 const voiceHtmlPath = resolve(process.cwd(), "public", "voice.html");
 const getVoiceTestHtml = () => {
@@ -50,6 +56,7 @@ registerRoutes(app, {
   defaultVoice,
   voiceTestHtml: getVoiceTestHtml,
   googleAuth,
+  spotifyAuth,
 });
 
 const server = serve(
@@ -61,13 +68,17 @@ const server = serve(
     const linked = googleAuth
       .listConnectedAccounts()
       .map((a) => `${a.account}(${a.email ?? "ok"})`);
+    const sp = spotifyAuth.getStatus();
     console.log(`[brain] Kiki rodando em http://localhost:${info.port}`);
     console.log(`[brain] Painel de voz: http://localhost:${info.port}/voice`);
     console.log(`[brain] WebSocket disponível em ws://localhost:${info.port}/ws`);
     console.log(`[brain] Provedores de IA: ${activeProviders.join(" -> ")}`);
-    console.log(`[brain] Ferramentas ativas (3A+3B): ${activeTools.join(", ")}`);
+    console.log(`[brain] Ferramentas ativas (3A+3B+3C): ${activeTools.join(", ")}`);
     console.log(
       `[brain] Google OAuth: ${googleAuth.isConfigured() ? (linked.length > 0 ? linked.join(", ") : "configurado (nenhuma conta conectada ainda)") : "aguardando CLIENT_ID/SECRET no .env"}`,
+    );
+    console.log(
+      `[brain] Spotify OAuth: ${sp.configured ? (sp.connected ? `conectado (${sp.displayName ?? "ok"})` : "configurado (aguardando login no /voice)") : "aguardando SPOTIFY_CLIENT_ID/SECRET no .env"}`,
     );
     console.log(
       `[brain] Voz: STT=${stt?.name ?? "desligado"} | TTS=${tts?.name ?? "fallback navegador"} (${defaultVoice})`,

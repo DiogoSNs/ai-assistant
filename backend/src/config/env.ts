@@ -11,16 +11,22 @@ import { GroqProvider } from "../brain/providers/groqProvider.js";
 import { MockLLMProvider } from "../brain/providers/mockProvider.js";
 import type { LLMProvider } from "../brain/types.js";
 import { GoogleAuthManager } from "../integrations/googleAuth.js";
+import { SpotifyAuthManager } from "../integrations/spotifyAuth.js";
 import { dateTimeTool } from "../tools/dateTimeTool.js";
 import { createGoogleCalendarTools } from "../tools/google/calendarTools.js";
 import { createGmailReadTool } from "../tools/google/gmailTools.js";
 import { createGoogleTasksTools } from "../tools/google/tasksTools.js";
+import { createLongTermMemoryTools } from "../tools/memoryTools.js";
 import { ToolRegistry } from "../tools/registry.js";
+import { createSpotifyTools } from "../tools/spotify/spotifyTools.js";
 import { timerTool } from "../tools/timerTool.js";
 import { weatherTool } from "../tools/weatherTool.js";
 import { createWebSearchTool } from "../tools/webSearchTool.js";
 import { GeminiTtsProvider } from "../voice/geminiTtsProvider.js";
-import { GoogleCloudTtsProvider } from "../voice/googleCloudTtsProvider.js";
+import {
+  FileTtsUsageStore,
+  GoogleCloudTtsProvider,
+} from "../voice/googleCloudTtsProvider.js";
 import { GroqSttProvider } from "../voice/groqSttProvider.js";
 import {
   DEFAULT_KIKI_VOICE,
@@ -142,6 +148,7 @@ export function createVoiceProvidersFromEnv(
       maxMonthlyChars: env.TTS_MAX_MONTHLY_CHARS
         ? Number(env.TTS_MAX_MONTHLY_CHARS)
         : undefined,
+      usageStore: new FileTtsUsageStore(),
     });
   } else if (geminiKey) {
     tts = new GeminiTtsProvider({
@@ -172,14 +179,27 @@ export function createGoogleAuthFromEnv(
   });
 }
 
+/** Cria o gerenciador OAuth 2.0 do Spotify a partir do `.env`. */
+export function createSpotifyAuthFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): SpotifyAuthManager {
+  return new SpotifyAuthManager({
+    clientId: env.SPOTIFY_CLIENT_ID,
+    clientSecret: env.SPOTIFY_CLIENT_SECRET,
+    redirectUri: env.SPOTIFY_REDIRECT_URI,
+  });
+}
+
 /**
- * Monta o catálogo de ferramentas da Kiki (Etapa 3A + 3B).
+ * Monta o catálogo de ferramentas da Kiki (Etapa 3A + 3B + 3C).
  * - 3A: Data/Hora, Clima (Open-Meteo), Busca Web (Tavily -> Gemini) e Timer
  * - 3B: Google Agenda (ler/criar), Gmail (somente leitura) e Google Tasks (ler/criar)
+ * - 3C: Spotify Premium (4 ferramentas completas) + Memória Longa (3 ferramentas)
  */
 export function createToolsFromEnv(
   env: NodeJS.ProcessEnv = process.env,
   googleAuth?: GoogleAuthManager,
+  spotifyAuth?: SpotifyAuthManager,
 ): {
   tools: ToolRegistry;
   activeTools: string[];
@@ -196,6 +216,11 @@ export function createToolsFromEnv(
   );
   tools.register(timerTool);
 
+  // Memória de longo prazo local ("Kiki, lembra que...")
+  for (const memTool of createLongTermMemoryTools()) {
+    tools.register(memTool);
+  }
+
   if (googleAuth) {
     const [listEvents, createEvent] = createGoogleCalendarTools(googleAuth);
     const gmailRead = createGmailReadTool(googleAuth);
@@ -205,6 +230,12 @@ export function createToolsFromEnv(
     tools.register(gmailRead);
     tools.register(listTasks);
     tools.register(createTask);
+  }
+
+  if (spotifyAuth) {
+    for (const spTool of createSpotifyTools(spotifyAuth)) {
+      tools.register(spTool);
+    }
   }
 
   return {
