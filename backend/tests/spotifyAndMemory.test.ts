@@ -272,7 +272,7 @@ describe("Ferramentas Spotify Premium (Bloco 3C)", () => {
   });
 
   it("toca direto no celular quando deviceName='celular' e avisa se o celular não estiver aberto", async () => {
-    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.includes("/search?")) {
         return jsonRes({
