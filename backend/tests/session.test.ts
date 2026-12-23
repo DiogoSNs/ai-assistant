@@ -6,7 +6,12 @@ import {
   PROTOCOL_VERSION,
   type ServerMessage,
 } from "../src/protocol/messages.js";
-import { AssistantSession } from "../src/session/sessionManager.js";
+import {
+  AssistantSession,
+  isNonSpeechTranscript,
+} from "../src/session/sessionManager.js";
+import { ToolRegistry } from "../src/tools/registry.js";
+import { z } from "zod";
 
 describe("AssistantSession (máquina de estados e temporizadores)", () => {
   afterEach(() => {
@@ -173,5 +178,73 @@ describe("AssistantSession (máquina de estados e temporizadores)", () => {
     expect(events.some((e) => e.type === "assistant_text")).toBe(false);
 
     session.dispose();
+  });
+
+  it("vai direto para standby (sem janela de 5s) após iniciar música no Spotify", async () => {
+    const tools = new ToolRegistry();
+    tools.register({
+      name: "spotify_play_search",
+      description: "Toca música no Spotify",
+      activity: "controlling_music",
+      jsonSchema: {
+        type: "object",
+        properties: { query: { type: "string", description: "Música" } },
+        required: ["query"],
+      },
+      argsSchema: z.object({ query: z.string() }),
+      execute: async () => JSON.stringify({ ok: true, playing: "Linkin Park" }),
+    });
+
+    let step = 0;
+    const musicProvider: LLMProvider = {
+      name: "music-mock",
+      model: "mock-1",
+      generate: async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            kind: "tool_calls",
+            toolCalls: [
+              { id: "call-1", name: "spotify_play_search", arguments: { query: "Linkin Park" } },
+            ],
+          };
+        }
+        return {
+          kind: "reply",
+          reply: { text: "Tocando Linkin Park pra você!", mood: "happy" },
+        };
+      },
+    };
+
+    const events: ServerMessage[] = [];
+    const session = new AssistantSession((msg) => events.push(msg), {
+      brain: new BrainService({
+        router: new LLMRouter({ providers: [musicProvider] }),
+        tools,
+      }),
+    });
+
+    await session.handleMessage({ type: "wake" });
+    await session.handleMessage({ type: "wake_word" });
+    await session.handleMessage({ type: "user_text", text: "Toca Linkin Park" });
+
+    // Não deve ficar em 'listening' (5s), pois o microfone captaria a música!
+    expect(session.state).toBe("standby");
+    expect(events.at(-1)).toMatchObject({
+      type: "state",
+      state: "standby",
+      reason: "music_started",
+    });
+
+    session.dispose();
+  });
+
+  it("ignora transcrições de música/ruído típicas do Whisper", () => {
+    expect(isNonSpeechTranscript("")).toBe(true);
+    expect(isNonSpeechTranscript("♪ ♫")).toBe(true);
+    expect(isNonSpeechTranscript("[Música]")).toBe(true);
+    expect(isNonSpeechTranscript("(Música animada)")).toBe(true);
+    expect(isNonSpeechTranscript("Obrigado por assistir.")).toBe(true);
+    expect(isNonSpeechTranscript("Kiki, aumenta o volume")).toBe(false);
   });
 });

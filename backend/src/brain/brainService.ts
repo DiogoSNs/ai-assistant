@@ -76,6 +76,7 @@ export interface BrainTurnResult {
 export class BrainService {
   public currentMode: PersonaMode = DEFAULT_PERSONA_MODE;
   public modeLocked = false;
+  public lastMood: AssistantMood = "neutral";
 
   private readonly router: LLMRouter;
   private readonly profile: UserProfile;
@@ -99,6 +100,7 @@ export class BrainService {
   public onSleep(): void {
     this.currentMode = DEFAULT_PERSONA_MODE;
     this.modeLocked = false;
+    this.lastMood = "neutral";
   }
 
   /** Quantidade atual de mensagens guardadas na memória recente. */
@@ -144,6 +146,7 @@ export class BrainService {
         profile: this.profile,
         currentMode: this.currentMode,
         modeLocked: this.modeLocked,
+        lastMood: this.lastMood,
         timeZone: this.timeZone,
       }) + pendingSafetyNotice;
 
@@ -190,6 +193,7 @@ export class BrainService {
         // Registra apenas o turno final na memória deslizante (mantém no máximo 10 mensagens)
         this.memory.add("user", userText);
         this.memory.add("assistant", reply.text);
+        this.lastMood = reply.mood;
 
         return {
           text: reply.text,

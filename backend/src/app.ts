@@ -3,6 +3,7 @@ import type { UpgradeWebSocket } from "hono/ws";
 import { z } from "zod";
 import type { BrainService } from "./brain/brainService.js";
 import type { GoogleAuthManager } from "./integrations/googleAuth.js";
+import type { MochiGifStore } from "./integrations/mochiGifs.js";
 import type { PcControlProvider } from "./integrations/pcControl.js";
 import type { SmartHomeProvider } from "./integrations/smartHome.js";
 import type { SpotifyAuthManager } from "./integrations/spotifyAuth.js";
@@ -38,6 +39,10 @@ export interface RegisterRoutesOptions {
   defaultVoice?: string;
   /** HTML (ou função que lê o HTML) da página local de teste de voz (/voice). */
   voiceTestHtml?: string | (() => string | undefined);
+  /** Leitor opcional de arquivos públicos do Corpo Virtual (/ e assets PWA). */
+  readPublicAsset?: (filename: string) => string | undefined;
+  /** Catálogo local opcional dos GIFs do Mochi (pasta gitignored). */
+  mochiGifs?: MochiGifStore;
   /** Gerenciador opcional de OAuth 2.0 do Google (Agenda, Gmail, Tasks). */
   googleAuth?: GoogleAuthManager;
   /** Gerenciador opcional de OAuth 2.0 do Spotify Premium (Bloco 3C). */
@@ -86,6 +91,8 @@ export function registerRoutes(
     tts,
     defaultVoice,
     voiceTestHtml,
+    readPublicAsset,
+    mochiGifs,
     googleAuth,
     spotifyAuth,
     smartHome,
@@ -163,7 +170,70 @@ export function registerRoutes(
     }
   });
 
-  // Painel local mínimo de teste do pipeline de voz (Etapa 2)
+  // Corpo Virtual da Kiki (Etapa 5 — Tela Cheia OLED + PWA em /)
+  if (readPublicAsset) {
+    app.get("/", (c) => {
+      const html = readPublicAsset("index.html");
+      return html ? c.html(html) : c.text("index.html não encontrado.", 404);
+    });
+    app.get("/kiki-face.js", (c) => {
+      const js = readPublicAsset("kiki-face.js");
+      return js
+        ? c.body(js, 200, { "Content-Type": "application/javascript; charset=utf-8" })
+        : c.text("kiki-face.js não encontrado.", 404);
+    });
+    app.get("/kiki-app.js", (c) => {
+      const js = readPublicAsset("kiki-app.js");
+      return js
+        ? c.body(js, 200, { "Content-Type": "application/javascript; charset=utf-8" })
+        : c.text("kiki-app.js não encontrado.", 404);
+    });
+    app.get("/manifest.json", (c) => {
+      const json = readPublicAsset("manifest.json");
+      return json
+        ? c.body(json, 200, { "Content-Type": "application/manifest+json; charset=utf-8" })
+        : c.text("manifest.json não encontrado.", 404);
+    });
+    app.get("/icon.svg", (c) => {
+      const svg = readPublicAsset("icon.svg");
+      return svg
+        ? c.body(svg, 200, { "Content-Type": "image/svg+xml; charset=utf-8" })
+        : c.text("icon.svg não encontrado.", 404);
+    });
+  }
+
+  // Catálogo e arquivos de GIFs locais do Mochi (pasta gitignored)
+  app.get("/api/mochi-gifs", (c) => {
+    if (!mochiGifs) {
+      return c.json({
+        available: false,
+        total: 0,
+        scales: [],
+        idlePool: [],
+        allFiles: [],
+      });
+    }
+    return c.json(mochiGifs.getCatalog(), 200, { "Cache-Control": "no-store" });
+  });
+
+  app.get("/api/mochi-gifs/:filename", (c) => {
+    if (!mochiGifs) {
+      return c.text("Catálogo de GIFs desabilitado.", 404);
+    }
+    const filename = c.req.param("filename");
+    const bytes = mochiGifs.readGif(filename);
+    if (!bytes) {
+      return c.text("GIF não encontrado.", 404);
+    }
+    return new Response(new Uint8Array(bytes), {
+      headers: {
+        "Content-Type": "image/gif",
+        "Cache-Control": "public, max-age=3600",
+      },
+    });
+  });
+
+  // Painel local de estúdio técnico e testes de voz (Etapa 2)
   if (voiceTestHtml) {
     app.get("/voice", (c) => {
       const html =
@@ -262,6 +332,45 @@ export function registerRoutes(
       });
     }
     return c.json(spotifyAuth.getStatus());
+  });
+
+  // Consulta leve de estado de reprodução em QUALQUER dispositivo Spotify (PC, celular ou Kiki Mesa)
+  app.get("/api/spotify/playback", async (c) => {
+    if (!spotifyAuth || !spotifyAuth.getStatus().connected) {
+      return c.json({ connected: false, isPlaying: false }, 200, {
+        "Cache-Control": "no-store",
+      });
+    }
+    try {
+      const token = await spotifyAuth.getAccessToken();
+      const res = await fetch("https://api.spotify.com/v1/me/player", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 204 || !res.ok) {
+        return c.json({ connected: true, isPlaying: false }, 200, {
+          "Cache-Control": "no-store",
+        });
+      }
+      const data = (await res.json()) as {
+        is_playing?: boolean;
+        item?: { name?: string };
+        device?: { name?: string };
+      };
+      return c.json(
+        {
+          connected: true,
+          isPlaying: Boolean(data.is_playing),
+          trackName: data.item?.name ?? null,
+          deviceName: data.device?.name ?? null,
+        },
+        200,
+        { "Cache-Control": "no-store" },
+      );
+    } catch {
+      return c.json({ connected: true, isPlaying: false }, 200, {
+        "Cache-Control": "no-store",
+      });
+    }
   });
 
   // Fornece access_token renovado para o Spotify Web Playback SDK ("Kiki (Mesa)")

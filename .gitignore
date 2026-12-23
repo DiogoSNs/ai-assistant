@@ -8,5 +8,6 @@ backend/data/spotify-tokens.json
 backend/data/notes.json
 backend/data/tts-usage.json
 backend/data/virtual-home.json
+backend/data/mochi-gifs/
 *.log
 .DS_Store

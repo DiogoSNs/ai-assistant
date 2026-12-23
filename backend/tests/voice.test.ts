@@ -235,6 +235,9 @@ describe("GoogleCloudTtsProvider (Chirp 3: HD, sanitização de fala e trava men
     expect(
       sanitizeTextForSpeech("Teste de bandeira 🇧🇷 — com travessão e `código`."),
     ).toBe("Teste de bandeira, com travessão e código.");
+    expect(sanitizeTextForSpeech("Oi, eu sou a Kiki!")).toBe(
+      "Oi, eu sou a Ki-ki!",
+    );
   });
 
   it("bloqueia chamadas antes de ultrapassar a trava mensal configurada", async () => {

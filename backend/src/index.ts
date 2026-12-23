@@ -16,6 +16,7 @@ import {
   loadLocalEnv,
   loadUserProfile,
 } from "./config/env.js";
+import { FileMochiGifStore } from "./integrations/mochiGifs.js";
 
 /**
  * Ponto de entrada exclusivo para execução local em Node.js.
@@ -42,14 +43,16 @@ const { tools, activeTools } = createToolsFromEnv(
   pcControl,
 );
 
-const voiceHtmlPath = resolve(process.cwd(), "public", "voice.html");
-const getVoiceTestHtml = () => {
+const publicDir = resolve(process.cwd(), "public");
+const readPublicAsset = (filename: string): string | undefined => {
   try {
-    return readFileSync(voiceHtmlPath, "utf-8");
+    return readFileSync(resolve(publicDir, filename), "utf-8");
   } catch {
     return undefined;
   }
 };
+const getVoiceTestHtml = () => readPublicAsset("voice.html");
+const mochiGifs = new FileMochiGifStore();
 
 const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -61,6 +64,8 @@ registerRoutes(app, {
   tts,
   defaultVoice,
   voiceTestHtml: getVoiceTestHtml,
+  readPublicAsset,
+  mochiGifs,
   googleAuth,
   spotifyAuth,
   smartHome,
@@ -77,9 +82,13 @@ const server = serve(
       .listConnectedAccounts()
       .map((a) => `${a.account}(${a.email ?? "ok"})`);
     const sp = spotifyAuth.getStatus();
-    console.log(`[brain] Kiki rodando em http://localhost:${info.port}`);
-    console.log(`[brain] Painel de voz: http://localhost:${info.port}/voice`);
+    const gifCatalog = mochiGifs.getCatalog();
+    console.log(`[brain] Kiki (Corpo Virtual) em http://localhost:${info.port}/`);
+    console.log(`[brain] Estúdio técnico de voz: http://localhost:${info.port}/voice`);
     console.log(`[brain] WebSocket disponível em ws://localhost:${info.port}/ws`);
+    console.log(
+      `[brain] GIFs locais Mochi: ${gifCatalog.total} arquivos em ${gifCatalog.scales.length} escalas`,
+    );
     console.log(`[brain] Provedores de IA: ${activeProviders.join(" -> ")}`);
     console.log(
       `[brain] Ferramentas ativas (Etapa 3 + Etapa 4): ${activeTools.join(", ")}`,

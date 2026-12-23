@@ -138,6 +138,8 @@ export function sanitizeTextForSpeech(text: string): string {
     .replace(/[*#_~]/g, "")
     // Remove travessões longos substituindo por pausa natural
     .replace(/\s*[—–]\s*/g, ", ")
+    // Ajuda o TTS em pt-BR a pronunciar os dois "ki" de "Kiki" com a mesma entonação (sem virar "ki-KÍ")
+    .replace(/\bkiki\b/gi, "Ki-ki")
     // Normaliza espaços sobrando antes de pontuação
     .replace(/\s+([,.!?;:])/g, "$1")
     .replace(/\s{2,}/g, " ")

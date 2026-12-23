@@ -124,8 +124,8 @@ export class GeminiProvider implements LLMProvider {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
 
     const generationConfig: Record<string, unknown> = {
-      temperature: 0.7,
-      maxOutputTokens: 700,
+      temperature: 0.75,
+      maxOutputTokens: 1200,
     };
     if (!hasTools) {
       generationConfig.responseMimeType = "application/json";

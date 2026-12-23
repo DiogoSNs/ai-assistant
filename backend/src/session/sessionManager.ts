@@ -43,6 +43,26 @@ const SLEEP_COMMAND_PATTERNS = [
   /\bmodo\s+soneca\b/i,
 ];
 
+/** Ferramentas de reprodução de música após as quais NÃO devemos abrir os 5s de microfone (evita captar a música). */
+const SKIP_FOLLOW_UP_TOOLS = new Set([
+  "spotify_play_search",
+  "spotify_control",
+]);
+
+/** Expressões que o Whisper costuma alucinar quando capta só música/ruído ambiente. */
+const NON_SPEECH_TRANSCRIPT_PATTERNS = [
+  /^[\s.,!?…♪♫♬♩\-–—_~*]+$/,
+  /^\s*[\[(]\s*(?:m[úu]sica|music|aplausos|applause|som\s+ambiente|sil[êe]ncio|risos|ru[íi]do|instrumenta[ls]?|cantando|singing)[^\])]*[\])]\s*$/i,
+  /^\s*(?:obrigad[oa]\s+por\s+assistir|legendas?\s+pel[ao]\s+comunidade|inscreva-se\s+no\s+canal|thank\s+you\s+for\s+watching|thanks?\s+for\s+watching|subtitles?\s+by)\b[\s.!?,]*$/i,
+];
+
+/** Retorna `true` se o texto transcrito for apenas ruído/música/alucinação típica do Whisper. */
+export function isNonSpeechTranscript(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return true;
+  return NON_SPEECH_TRANSCRIPT_PATTERNS.some((pattern) => pattern.test(clean));
+}
+
 /** Verifica se o texto do usuário contém uma intenção explícita de descanso. */
 export function isSleepCommand(text: string): boolean {
   return SLEEP_COMMAND_PATTERNS.some((pattern) => pattern.test(text));
@@ -92,6 +112,7 @@ export class AssistantSession {
   /** Identificador monotônico do turno ativo (evita corridas entre comandos/barge-in). */
   private activeTurnId = 0;
   private pendingSleepAfterPlayback = false;
+  private pendingStandbyAfterPlayback = false;
   private disposed = false;
 
   constructor(
@@ -286,8 +307,8 @@ export class AssistantSession {
       if (this.isTurnStale(turnId) || controller.signal.aborted) return;
 
       const text = sttResult.text.trim();
-      if (!text) {
-        // Silêncio ou ruído sem fala inteligível -> retorna suavemente para standby
+      if (isNonSpeechTranscript(text)) {
+        // Silêncio, música de fundo ou alucinação do Whisper -> retorna suavemente para standby
         this.enterStandby("empty_transcript");
         return;
       }
@@ -328,6 +349,7 @@ export class AssistantSession {
 
     this.clearTimers();
     this.pendingSleepAfterPlayback = false;
+    this.pendingStandbyAfterPlayback = false;
     const turnId = inheritedTurnId ?? ++this.activeTurnId;
     if (inheritedTurnId === undefined) {
       this.cancelActiveWork();
@@ -414,7 +436,13 @@ export class AssistantSession {
         ...(turn.activity ? { activity: turn.activity } : {}),
       });
 
-      // 4. Se o cliente suporta áudio, gera MP3 e aguarda 'playback_end' antes de abrir os 5s
+      // Se o turno iniciou/controlou música, pula a janela de 5s de microfone aberto para não gravar a própria música!
+      const shouldSkipFollowUp = turn.toolsUsed.some((name) =>
+        SKIP_FOLLOW_UP_TOOLS.has(name),
+      );
+      this.pendingStandbyAfterPlayback = shouldSkipFollowUp;
+
+      // 4. Se o cliente suporta áudio, gera MP3 e aguarda 'playback_end' antes de abrir os 5s (ou ir para standby)
       if (this.audioEnabled) {
         const audioSent = await this.maybeSynthesizeAndEmitAudio(
           turn.text,
@@ -427,7 +455,12 @@ export class AssistantSession {
         }
       }
 
-      // Sem áudio (CLI de texto ou fallback de TTS): abre a janela de 5s imediatamente
+      // Sem áudio (CLI de texto ou fallback de TTS): vai direto para standby após música ou abre janela de 5s
+      if (this.pendingStandbyAfterPlayback) {
+        this.pendingStandbyAfterPlayback = false;
+        this.enterStandby("music_started");
+        return;
+      }
       this.enterListening(true, "follow_up_window");
     } catch (err) {
       if (this.isTurnStale(turnId) || controller.signal.aborted) return;
@@ -517,6 +550,12 @@ export class AssistantSession {
       return;
     }
 
+    if (this.pendingStandbyAfterPlayback) {
+      this.pendingStandbyAfterPlayback = false;
+      this.enterStandby("music_started");
+      return;
+    }
+
     // Só agora começa a contar a janela real de 5 segundos de continuação
     this.enterListening(true, "follow_up_window");
   }
@@ -528,6 +567,7 @@ export class AssistantSession {
   private enterStandby(reason: string): void {
     this.clearTimers();
     this.pendingSleepAfterPlayback = false;
+    this.pendingStandbyAfterPlayback = false;
     this.transition("standby", "neutral", undefined, false, reason);
 
     // Se ninguém interagir durante o tempo de standby, volta para modo soneca

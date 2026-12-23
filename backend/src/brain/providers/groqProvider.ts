@@ -64,38 +64,62 @@ export class GroqProvider implements LLMProvider {
     tools?: LLMToolSpec[],
   ): Promise<LLMProviderOutput> {
     const hasTools = Boolean(tools && tools.length > 0);
+    const isReasoningModel = /gpt-oss|deepseek-r1|qwen.*qwq/i.test(this.model);
 
-    const payload: Record<string, unknown> = {
-      model: this.model,
-      messages: toGroqMessages(messages),
-      temperature: 0.7,
-      max_tokens: 900,
+    const buildPayload = (strictJson: boolean, includeTools: boolean): Record<string, unknown> => {
+      const payload: Record<string, unknown> = {
+        model: this.model,
+        messages: toGroqMessages(messages),
+        temperature: 0.75,
+        max_tokens: 1400,
+      };
+      if (isReasoningModel) {
+        // Evita que modelos de raciocínio (gpt-oss-120b) estourem max_tokens pensando
+        // e devolvam HTTP 400 json_validate_failed com content vazio!
+        payload.reasoning_effort = "low";
+      }
+      if (includeTools && hasTools && tools) {
+        payload.tools = tools.map((t) => ({
+          type: "function",
+          function: {
+            name: t.name,
+            description: t.description,
+            parameters: t.parameters,
+          },
+        }));
+        payload.tool_choice = "auto";
+      } else if (strictJson) {
+        payload.response_format = { type: "json_object" };
+      }
+      return payload;
     };
 
-    if (hasTools && tools) {
-      payload.tools = tools.map((t) => ({
-        type: "function",
-        function: {
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters,
+    const callGroq = async (payload: Record<string, unknown>) =>
+      fetch(GROQ_API_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          "Content-Type": "application/json",
         },
-      }));
-      payload.tool_choice = "auto";
-    } else {
-      // Sem ferramentas pendentes, força saída JSON estrita
-      payload.response_format = { type: "json_object" };
-    }
+        body: JSON.stringify(payload),
+        signal,
+      });
 
-    const response = await fetch(GROQ_API_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-      signal,
-    });
+    let response = await callGroq(buildPayload(!hasTools, hasTools));
+
+    // Se a Groq rejeitar o JSON/tool com 400 (comum em modelos reasoning sob response_format rígido),
+    // faz 1 nova tentativa sem response_format/tools — nosso parseBrainReplyJson() extrai o JSON com segurança!
+    if (response.status === 400) {
+      const firstErr = await response.text().catch(() => "");
+      if (
+        firstErr.includes("json_validate_failed") ||
+        firstErr.includes("tool_use_failed")
+      ) {
+        response = await callGroq(buildPayload(false, false));
+      } else {
+        throw new Error(`Groq API erro 400: ${firstErr.slice(0, 200)}`);
+      }
+    }
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => "");

@@ -45,15 +45,27 @@ export type AssistantActivity = z.infer<typeof AssistantActivitySchema>;
 
 /**
  * Emoção / expressão facial do assistente, independente do estado operacional.
+ * Organizada em escalas emocionais (ADR #006) para animações ricas e humanas.
  */
 export const AssistantMoodSchema = z.enum([
   "neutral",
   "happy",
+  "laughing",
+  "loving",
+  "kissy",
+  "cool",
   "curious",
   "focused",
   "surprised",
+  "shocked",
   "confused",
+  "embarrassed",
+  "silly",
+  "winking",
   "sad",
+  "crying",
+  "angry",
+  "furious",
   "tired",
 ]);
 export type AssistantMood = z.infer<typeof AssistantMoodSchema>;
