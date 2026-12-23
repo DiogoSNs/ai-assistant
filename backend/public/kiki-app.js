@@ -160,6 +160,7 @@
   // Áudio TTS + Web Audio API (volume firme desde o 1º ms + AnalyserNode pro lip-sync)
   let currentAudio = null;
   let currentBufferSource = null;
+  let currentUtterance = null;
   let playbackAudioCtx = null;
   let playbackGain = null;
   let playbackAnalyser = null;
@@ -167,6 +168,8 @@
 
   // Microfone / VAD / Escuta passiva
   let mediaStream = null;
+  let micRequest = null; // { generation, promise } do pedido de microfone em andamento
+  let micGeneration = 0; // muda sempre que o microfone é liberado, invalidando pedidos antigos
   let micAudioCtx = null;
   let micAnalyser = null;
   let mediaRecorder = null;
@@ -183,6 +186,11 @@
   let passiveRecognition = null;
   let passiveActive = false;
   let passiveWakeCooldownUntil = 0;
+  // Reconhecimento do navegador: para de insistir sem permissão e espaça falhas de rede
+  const RECOGNITION_BASE_DELAY_MS = 250;
+  const RECOGNITION_MAX_DELAY_MS = 30_000;
+  let recognitionBlocked = false;
+  let recognitionDelayMs = RECOGNITION_BASE_DELAY_MS;
 
   // Catálogo e escalas de GIFs do Mochi (standby)
   let mochiCatalog = { available: false, total: 0, scales: [], idlePool: [] };
@@ -739,7 +747,10 @@
     playbackAnalyser.smoothingTimeConstant = 0.65;
     const freqBuf = new Uint8Array(playbackAnalyser.frequencyBinCount);
 
+    let lastStepAt = performance.now();
     const step = () => {
+      const frames = Math.min(3, (performance.now() - lastStepAt) / (1000 / 60));
+      lastStepAt = performance.now();
       const isPlaying =
         Boolean(currentBufferSource) || Boolean(currentAudio && !currentAudio.paused);
       if (!isPlaying) {
@@ -762,7 +773,7 @@
       const gated = avg < 0.08 ? 0 : Math.min(1, Math.pow((avg - 0.08) / 0.42, 0.78));
 
       // Attack mais rápido (abre na sílaba) e release suave (fecha fluido sem vibrar)
-      const coef = gated > smoothedVoiceEnv ? 0.34 : 0.16;
+      const coef = 1 - Math.pow(gated > smoothedVoiceEnv ? 0.66 : 0.84, frames);
       smoothedVoiceEnv += (gated - smoothedVoiceEnv) * coef;
 
       face.setVoiceLevel(smoothedVoiceEnv < 0.03 ? 0 : smoothedVoiceEnv);
@@ -788,6 +799,7 @@
       currentAudio = null;
     }
     if ("speechSynthesis" in window) {
+      currentUtterance = null; // ignora o onend/onerror da fala que estamos cancelando
       window.speechSynthesis.cancel();
     }
   }
@@ -802,7 +814,9 @@
     try {
       const ctx = ensurePlaybackAudioCtx();
       if (ctx.state === "suspended") {
-        await ctx.resume();
+        // Sem um toque na tela o navegador pode deixar este pedido pendente para sempre
+        await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1000))]);
+        if (ctx.state !== "running") throw new Error("áudio bloqueado até tocar na tela");
       }
       if (playbackGain) {
         playbackGain.gain.setValueAtTime(kikiVolume, ctx.currentTime);
@@ -837,6 +851,7 @@
     } catch {
       // Fallback via HTMLAudioElement caso o codec/contexto falhe
     }
+    if (currentState !== "speaking") return;
 
     const audio = new Audio(`data:${mimeType};base64,${base64}`);
     audio.volume = kikiVolume;
@@ -860,18 +875,19 @@
       sendWs({ type: "playback_end" });
     };
 
-    audio.onerror = () => {
+    // onerror e play() costumam falhar juntos: só o primeiro aciona a voz do navegador
+    const useBrowserVoice = () => {
+      if (currentAudio !== audio) return;
       stopLipSync();
       currentAudio = null;
       speakBrowserFallback(lastAssistantText);
     };
-
-    audio.play().catch(() => {
-      speakBrowserFallback(lastAssistantText);
-    });
+    audio.onerror = useBrowserVoice;
+    audio.play().catch(useBrowserVoice);
   }
 
   function speakBrowserFallback(text) {
+    if (currentState !== "speaking") return;
     if (!text || !("speechSynthesis" in window)) {
       sendWs({ type: "playback_end" });
       return;
@@ -883,20 +899,39 @@
     utter.lang = "pt-BR";
     utter.volume = kikiVolume;
     const finish = () => {
+      if (currentUtterance !== utter) return;
+      currentUtterance = null;
       if (currentState === "speaking") sendWs({ type: "playback_end" });
-      else if (currentState === "listening") startRecording(true);
     };
+    currentUtterance = utter;
     utter.onend = finish;
     utter.onerror = finish;
     window.speechSynthesis.speak(utter);
   }
 
-  async function ensureMicrophone() {
-    if (mediaStream) return true;
+  /** Abre o microfone uma única vez, mesmo que várias partes peçam ao mesmo tempo. */
+  function ensureMicrophone() {
+    if (mediaStream) return Promise.resolve(true);
+    if (micRequest?.generation === micGeneration) return micRequest.promise;
+    const request = { generation: micGeneration, promise: null };
+    request.promise = openMicrophone(micGeneration).finally(() => {
+      if (micRequest === request) micRequest = null;
+    });
+    micRequest = request;
+    return request.promise;
+  }
+
+  async function openMicrophone(generation) {
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      if (generation !== micGeneration) {
+        // Foi liberado enquanto a permissão abria: não deixa o microfone ligado à toa
+        stream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      mediaStream = stream;
       micAudioCtx = new AudioContext();
       const source = micAudioCtx.createMediaStreamSource(mediaStream);
       micAnalyser = micAudioCtx.createAnalyser();
@@ -904,12 +939,17 @@
       source.connect(micAnalyser);
       return true;
     } catch {
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
       return false;
     }
   }
 
   function releaseMediaStreamOnly() {
     stopRecording(true);
+    micGeneration += 1;
     if (mediaStream) {
       mediaStream.getTracks().forEach((t) => t.stop());
       mediaStream = null;
@@ -940,7 +980,13 @@
 
   async function startRecording(isFollowUp) {
     if (isRecording) return;
+    const generation = micGeneration;
     const ok = await ensureMicrophone();
+    // A conversa pode ter mudado enquanto o microfone abria
+    if (currentState !== "listening" || generation !== micGeneration || isRecording) {
+      if (currentState !== "listening") releaseMediaStreamOnly();
+      return;
+    }
     if (!ok) {
       showSubtitle("Microfone indisponível — verifique a permissão", 4000);
       sendWs({ type: "listen_stop", reason: "mic_unavailable" });
@@ -1078,10 +1124,24 @@
     }
   }
 
+  function handleRecognitionError(event) {
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      recognitionBlocked = true; // volta a tentar quando o usuário acordar a Kiki ou tocar em Falar
+      passiveActive = false;
+      lblPassive.textContent = "sem permissão do microfone";
+    } else if (event.error === "network" || event.error === "audio-capture") {
+      recognitionDelayMs = Math.min(recognitionDelayMs * 2, RECOGNITION_MAX_DELAY_MS);
+    }
+  }
+
   function startPassiveWakeWord() {
     if (desktopApi) {
       desktopApi.setWakeMode("standby");
       lblPassive.textContent = 'offline ("Kiki")';
+      return;
+    }
+    if (recognitionBlocked) {
+      lblPassive.textContent = "sem permissão do microfone";
       return;
     }
     if (!SpeechRecognitionAPI || passiveActive || currentState !== "standby" || isRecording) {
@@ -1097,6 +1157,7 @@
     rec.interimResults = true;
 
     rec.onresult = (event) => {
+      recognitionDelayMs = RECOGNITION_BASE_DELAY_MS;
       if (currentState !== "standby" || Date.now() < passiveWakeCooldownUntil) return;
       let combined = "";
       let isFinal = false;
@@ -1118,7 +1179,6 @@
         stopPassiveWakeWord();
         const normalized = `Kiki, ${afterWake}`;
         appendChat("didi", normalized);
-        sendWs({ type: "wake_word", keyword: "kiki" });
         sendWs({ type: "user_text", text: normalized });
         return;
       }
@@ -1149,12 +1209,12 @@
       }
     };
 
-    rec.onerror = () => {};
+    rec.onerror = handleRecognitionError;
     rec.onend = () => {
       passiveRecognition = null;
       if (passiveActive && currentState === "standby" && !isRecording) {
         passiveActive = false;
-        setTimeout(() => startPassiveWakeWord(), 250);
+        setTimeout(() => startPassiveWakeWord(), recognitionDelayMs);
       } else {
         passiveActive = false;
       }
@@ -1169,7 +1229,7 @@
       desktopApi.setWakeMode("speaking");
       return;
     }
-    if (!SpeechRecognitionAPI || currentState !== "speaking") return;
+    if (!SpeechRecognitionAPI || recognitionBlocked || currentState !== "speaking") return;
     stopPassiveWakeWord();
     passiveActive = true;
 
@@ -1192,12 +1252,12 @@
       sendWs({ type: "interrupt" });
     };
 
-    rec.onerror = () => {};
+    rec.onerror = handleRecognitionError;
     rec.onend = () => {
       passiveRecognition = null;
       if (passiveActive && currentState === "speaking") {
         passiveActive = false;
-        setTimeout(() => startSpeakingInterruptListener(), 250);
+        setTimeout(() => startSpeakingInterruptListener(), recognitionDelayMs);
       } else {
         passiveActive = false;
       }
@@ -1745,6 +1805,7 @@
 
   async function wakeKikiAction() {
     shouldStayAwake = true;
+    recognitionBlocked = false;
     await ensureMicrophone();
     releaseMediaStreamOnly();
     try {
@@ -1911,6 +1972,7 @@
     sendWs({ type: "sleep", reason: "manual" });
   });
   btnListen.addEventListener("click", () => {
+    recognitionBlocked = false;
     hideMochiGif();
     sendWs({ type: "wake_word", keyword: "panel_button" });
   });
@@ -2023,10 +2085,8 @@
     stopPassiveWakeWord();
     hideMochiGif();
     appendChat("didi", text);
+    // Texto não passa por "listening": digitar nunca liga o microfone
     if (currentState === "sleeping") sendWs({ type: "wake" });
-    if (currentState === "standby" || currentState === "sleeping") {
-      sendWs({ type: "wake_word", keyword: "text_input" });
-    }
     sendWs({ type: "user_text", text });
   }
 
