@@ -144,6 +144,10 @@
   // Estado da aplicação
   let ws = null;
   let wsPingTimer = null;
+  let wsReconnectTimer = null;
+  let wsFailures = 0;
+  let wsLastMessageAt = 0;
+  let pendingTexts = []; // mensagens digitadas sem conexão, enviadas quando ela voltar
   let shouldStayAwake = false;
   let currentState = "sleeping";
   let followUpWindowMs = 8000;
@@ -1567,16 +1571,58 @@
     btnInterrupt.disabled = currentState !== "speaking" && currentState !== "thinking";
   }
 
+  /** Espera 1s, 2s, 4s... até 30s entre tentativas, com variação para não sincronizar aparelhos. */
+  function scheduleReconnect() {
+    clearTimeout(wsReconnectTimer);
+    const delay = Math.min(30_000, 1000 * 2 ** wsFailures) * (0.8 + Math.random() * 0.4);
+    wsFailures += 1;
+    wsReconnectTimer = setTimeout(connectWs, delay);
+  }
+
+  /** O WebSocket não informa o motivo da recusa; pergunta por HTTP se o PIN deixou de valer. */
+  async function reloadIfPinExpired() {
+    try {
+      const res = await fetch("/api/voices", { cache: "no-store" });
+      if (res.status === 401 || res.status === 429) location.reload();
+    } catch {}
+  }
+
+  function reconnectNow() {
+    if (ws && ws.readyState <= WebSocket.OPEN) return;
+    wsFailures = 0;
+    clearTimeout(wsReconnectTimer);
+    connectWs();
+  }
+  window.addEventListener("online", reconnectNow);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") reconnectNow();
+  });
+
+  function flushPendingTexts() {
+    if (pendingTexts.length === 0) return;
+    const text = pendingTexts.join("\n");
+    pendingTexts = [];
+    if (currentState === "sleeping") sendWs({ type: "wake" });
+    sendWs({ type: "user_text", text });
+  }
+
   function connectWs() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    let opened = false;
     ws = new WebSocket(`${proto}//${location.host}/ws`);
 
     ws.onopen = () => {
+      opened = true;
+      wsLastMessageAt = Date.now();
       setCloudConnectedUi(true);
       lblStatus.textContent = "Conectada";
       clearInterval(wsPingTimer);
       // Keepalive a cada 30s para evitar quedas silenciosas de WebSocket na nuvem/Wi-Fi
       wsPingTimer = setInterval(() => {
+        if (Date.now() - wsLastMessageAt > 75_000) {
+          ws.close(); // o Wi-Fi caiu sem avisar: duas respostas de ping perdidas
+          return;
+        }
         sendWs({ type: "ping", ts: Date.now() });
       }, 30_000);
       sendWs({
@@ -1592,9 +1638,16 @@
     };
 
     ws.onmessage = (event) => {
-      const msg = JSON.parse(event.data);
+      wsLastMessageAt = Date.now();
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
       switch (msg.type) {
         case "welcome":
+          wsFailures = 0;
           followUpWindowMs = msg.config?.followUpWindowMs || 8000;
           standbyTimeoutMs = msg.config?.standbyTimeoutMs || 300_000;
           currentState = msg.state;
@@ -1620,6 +1673,7 @@
           } else {
             cancelSleepBlackout();
           }
+          flushPendingTexts();
           break;
 
         case "state": {
@@ -1795,7 +1849,8 @@
       lblStatus.textContent = "Reconectando...";
       stopPassiveWakeWord();
       stopRecording(true);
-      setTimeout(connectWs, 2000);
+      if (!opened) reloadIfPinExpired();
+      scheduleReconnect();
     };
   }
 
@@ -2085,6 +2140,11 @@
     stopPassiveWakeWord();
     hideMochiGif();
     appendChat("didi", text);
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      pendingTexts.push(text);
+      showSubtitle("Sem conexão. Envio assim que voltar.", 4000);
+      return;
+    }
     // Texto não passa por "listening": digitar nunca liga o microfone
     if (currentState === "sleeping") sendWs({ type: "wake" });
     sendWs({ type: "user_text", text });
