@@ -14,6 +14,7 @@ import {
 } from "../src/tools/dateTimeTool.js";
 import { ToolRegistry } from "../src/tools/registry.js";
 import { timerTool } from "../src/tools/timerTool.js";
+import { assistantVolumeTool } from "../src/tools/volumeTool.js";
 import { describeWmoCode } from "../src/tools/weatherTool.js";
 
 describe("Ferramentas Bloco 3A (Data/Hora, Clima helpers e Timer)", () => {
@@ -174,5 +175,38 @@ describe("Ferramentas Bloco 3A (Data/Hora, Clima helpers e Timer)", () => {
     );
 
     expect(out).toContain("Argumentos inválidos");
+  });
+
+  it("ajusta o volume da voz da Kiki (absoluto e relativo) emitindo evento set_volume", async () => {
+    const registry = new ToolRegistry();
+    registry.register(assistantVolumeTool);
+
+    let vol = 100;
+    const ctx = {
+      timeZone: "America/Sao_Paulo",
+      signal: new AbortController().signal,
+      currentVolumePercent: vol,
+      setAssistantVolume: (next: number) => {
+        vol = next;
+      },
+    };
+
+    const downOut = JSON.parse(
+      await registry.execute(
+        { id: "v1", name: "set_assistant_volume", arguments: { action: "down" } },
+        ctx,
+      ),
+    );
+    expect(downOut.volumePercent).toBe(80);
+    expect(vol).toBe(80);
+
+    const exactOut = JSON.parse(
+      await registry.execute(
+        { id: "v2", name: "set_assistant_volume", arguments: { volumePercent: 35 } },
+        { ...ctx, currentVolumePercent: vol },
+      ),
+    );
+    expect(exactOut.volumePercent).toBe(35);
+    expect(vol).toBe(35);
   });
 });

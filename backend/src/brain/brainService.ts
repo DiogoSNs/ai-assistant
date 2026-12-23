@@ -39,6 +39,10 @@ export interface RespondRuntimeOptions {
   onActivity?: (activity: AssistantActivity, toolName: string) => void;
   /** Callback para agendar timers/lembretes na sessão ativa. */
   scheduleTimer?: (delayMs: number, label: string) => void;
+  /** Volume atual da voz da Kiki (0-100). */
+  currentVolumePercent?: number;
+  /** Callback para ajustar o volume da voz da Kiki no dispositivo. */
+  setAssistantVolume?: (volumePercent: number) => void;
   /** Sinal de cancelamento do turno (ex.: usuário interrompeu ou mandou dormir). */
   signal?: AbortSignal;
 }
@@ -221,6 +225,8 @@ export class BrainService {
                   defaultCity: defaultCity || undefined,
                   timeZone: this.timeZone,
                   scheduleTimer: runtime.scheduleTimer,
+                  currentVolumePercent: runtime.currentVolumePercent,
+                  setAssistantVolume: runtime.setAssistantVolume,
                   signal: toolSignal,
                 })
               : JSON.stringify({ error: "Nenhuma ferramenta registrada." });

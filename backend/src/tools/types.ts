@@ -22,6 +22,10 @@ export interface ToolExecutionContext {
   timeZone: string;
   /** Agenda um timer/lembrete proativo na sessão ativa. */
   scheduleTimer?: (delayMs: number, label: string) => void;
+  /** Volume atual da voz da Kiki na sessão (0 a 100). */
+  currentVolumePercent?: number;
+  /** Ajusta o volume da voz da Kiki no dispositivo conectado (0 a 100). */
+  setAssistantVolume?: (volumePercent: number) => void;
   /** AbortSignal de timeout/cancelamento. */
   signal: AbortSignal;
 }

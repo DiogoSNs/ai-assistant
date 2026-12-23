@@ -20,6 +20,7 @@ import { createLongTermMemoryTools } from "../tools/memoryTools.js";
 import { ToolRegistry } from "../tools/registry.js";
 import { createSpotifyTools } from "../tools/spotify/spotifyTools.js";
 import { timerTool } from "../tools/timerTool.js";
+import { assistantVolumeTool } from "../tools/volumeTool.js";
 import { weatherTool } from "../tools/weatherTool.js";
 import { createWebSearchTool } from "../tools/webSearchTool.js";
 import { GeminiTtsProvider } from "../voice/geminiTtsProvider.js";
@@ -215,6 +216,7 @@ export function createToolsFromEnv(
     }),
   );
   tools.register(timerTool);
+  tools.register(assistantVolumeTool);
 
   // Memória de longo prazo local ("Kiki, lembra que...")
   for (const memTool of createLongTermMemoryTools()) {

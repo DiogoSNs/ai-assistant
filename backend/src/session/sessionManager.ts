@@ -73,6 +73,7 @@ export class AssistantSession {
   public deviceId?: string;
   public voice: string;
   public audioEnabled = false;
+  public volumePercent = 100;
   public location?: DeviceLocation;
 
   private readonly config: SessionConfig;
@@ -379,6 +380,11 @@ export class AssistantSession {
         },
         scheduleTimer: (delayMs, label) => {
           this.scheduleProactiveTimer(delayMs, label);
+        },
+        currentVolumePercent: this.volumePercent,
+        setAssistantVolume: (volumePercent) => {
+          this.volumePercent = volumePercent;
+          this.emit({ type: "set_volume", volumePercent });
         },
       });
       if (this.isTurnStale(turnId) || controller.signal.aborted) return;

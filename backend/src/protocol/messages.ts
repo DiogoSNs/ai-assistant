@@ -233,6 +233,12 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     voice: z.string(),
   }),
 
+  /** Ajusta o volume da voz da Kiki no dispositivo (navegador hoje -> ESP32 MAX98357A na Etapa 7). */
+  z.object({
+    type: z.literal("set_volume"),
+    volumePercent: z.number().int().min(0).max(100),
+  }),
+
   /** Erro estruturado para evitar quedas silenciosas ou mensagens inválidas. */
   z.object({
     type: z.literal("error"),

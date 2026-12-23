@@ -535,7 +535,7 @@
           </p>
         </section>
 
-        <!-- Spotify (Bloco 3C: Controle Completo Premium) -->
+        <!-- Spotify (Bloco 3C: Controle Completo Premium + Player Integrado Kiki) -->
         <section class="card">
           <div class="card-header">
             <h2 class="card-title">Spotify Premium (Bloco 3C)</h2>
@@ -547,6 +547,7 @@
           <p id="lbl-spotify-info" class="hint" style="margin-top:10px;">
             Play/pause, fila, curtir música atual, volume, trocar dispositivo e playlists.
           </p>
+          <p id="lbl-spotify-player" class="hint" style="margin-top:6px;color:var(--blue);"></p>
         </section>
       </div>
 
@@ -615,6 +616,7 @@
     const btnGoogleFaculdade = $("btn-google-faculdade");
     const lblSpotifyStatus = $("lbl-spotify-status");
     const lblSpotifyInfo = $("lbl-spotify-info");
+    const lblSpotifyPlayer = $("lbl-spotify-player");
     const btnSpotifyConnect = $("btn-spotify-connect");
 
     const voiceSelect = $("voice-select");
@@ -637,6 +639,7 @@
     let followUpRaf = null;
     let lastAssistantText = "";
     let currentAudio = null;
+    let kikiVolume = 1.0;
 
     // Áudio / Microfone / VAD
     let mediaStream = null;
@@ -657,6 +660,14 @@
     let passiveRecognition = null;
     let passiveActive = false;
     let passiveWakeCooldownUntil = 0;
+
+    // Player Spotify embutido na Kiki ("Kiki (Mesa)" via Web Playback SDK)
+    let spotifyPlayer = null;
+    let spotifyPlayerReady = false;
+    let spotifyPlayerIsPlaying = false;
+    let spotifyIsDucked = false;
+    let spotifyPreDuckVolume = 0.75;
+    let spotifySdkLoaded = false;
 
     // Tabs Conversa / Log Técnico
     tabChat.addEventListener("click", () => {
@@ -752,6 +763,8 @@
       } else {
         stopFollowUpCountdown();
       }
+
+      updateSpotifyDucking(state);
     }
 
     function playChime(freq = 660, duration = 0.11) {
@@ -1148,6 +1161,7 @@
       stopPassiveWakeWord();
 
       const audio = new Audio(`data:${mimeType};base64,${base64}`);
+      audio.volume = kikiVolume;
       currentAudio = audio;
 
       audio.onplaying = () => {
@@ -1183,6 +1197,7 @@
       stopPassiveWakeWord();
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = "pt-BR";
+      utter.volume = kikiVolume;
       const finish = () => {
         if (currentState === "speaking") {
           sendWs({ type: "playback_end" });
@@ -1273,6 +1288,14 @@
             playBase64Audio(msg.audioBase64, msg.mimeType);
             break;
 
+          case "set_volume":
+            kikiVolume = Math.max(0, Math.min(1, msg.volumePercent / 100));
+            if (currentAudio) {
+              currentAudio.volume = kikiVolume;
+            }
+            addLog(`Volume da voz da Kiki ajustado para ${msg.volumePercent}%`, "log-ok");
+            break;
+
           case "error":
             addLog(`[${msg.code}] ${msg.message}`, "log-err");
             if (msg.code === "TTS_ERROR" && lastAssistantText) {
@@ -1300,6 +1323,10 @@
       const ok = await ensureMicrophone();
       if (!ok) return;
       releaseMediaStreamOnly();
+      // Desbloqueia áudio DRM do player Spotify embutido com o gesto do usuário
+      if (spotifyPlayer && typeof spotifyPlayer.activateElement === "function") {
+        spotifyPlayer.activateElement().catch(() => {});
+      }
       playChime(540);
       sendWs({ type: "wake" });
     });
@@ -1388,6 +1415,7 @@
 
         stopAudioPlayback();
         const audio = new Audio(url);
+        audio.volume = kikiVolume;
         currentAudio = audio;
         previewMeta.textContent = `Tocando ${voiceSelect.value} • ${provider} (${latency} ms)`;
         audio.onended = () => {
@@ -1466,6 +1494,129 @@
       window.location.href = "/auth/google/start?account=faculdade";
     });
 
+    /**
+     * Abaixa suavemente o volume da música tocando na própria Kiki enquanto ela
+     * fala ou escuta você (audio ducking), restaurando ao voltar para standby/sleeping.
+     */
+    async function updateSpotifyDucking(state) {
+      if (!spotifyPlayer || !spotifyPlayerReady) return;
+      const shouldDuck =
+        spotifyPlayerIsPlaying && (state === "speaking" || state === "listening");
+
+      if (shouldDuck && !spotifyIsDucked) {
+        spotifyIsDucked = true;
+        try {
+          const currentVol = await spotifyPlayer.getVolume();
+          if (typeof currentVol === "number" && currentVol > 0.18) {
+            spotifyPreDuckVolume = currentVol;
+          }
+          await spotifyPlayer.setVolume(0.15);
+        } catch {}
+      } else if (!shouldDuck && spotifyIsDucked && (state === "standby" || state === "sleeping")) {
+        spotifyIsDucked = false;
+        try {
+          // Só restaura o volume anterior se ninguém alterou o volume manualmente durante o ducking
+          const currentVol = await spotifyPlayer.getVolume();
+          if (typeof currentVol === "number" && Math.abs(currentVol - 0.15) <= 0.05) {
+            await spotifyPlayer.setVolume(spotifyPreDuckVolume);
+          }
+        } catch {}
+      }
+    }
+
+    function setupSpotifyPlayerInstance() {
+      if (spotifyPlayer || !window.Spotify || !window.Spotify.Player) return;
+
+      const player = new window.Spotify.Player({
+        name: "Kiki (Mesa)",
+        volume: 0.75,
+        getOAuthToken: async (cb) => {
+          try {
+            const res = await fetch("/auth/spotify/player-token");
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.accessToken) cb(data.accessToken);
+          } catch {}
+        },
+      });
+
+      player.addListener("ready", ({ device_id }) => {
+        spotifyPlayerReady = true;
+        lblSpotifyPlayer.style.color = "#86efac";
+        lblSpotifyPlayer.textContent =
+          'Player "Kiki (Mesa)" online — toca aqui se nenhum outro aparelho estiver aberto.';
+        addLog(`Spotify Web Playback SDK pronto: "Kiki (Mesa)" (${device_id.slice(0, 8)}...)`, "log-ok");
+      });
+
+      player.addListener("not_ready", () => {
+        spotifyPlayerReady = false;
+        spotifyPlayerIsPlaying = false;
+        lblSpotifyPlayer.style.color = "var(--amber)";
+        lblSpotifyPlayer.textContent = 'Player "Kiki (Mesa)" offline no momento.';
+      });
+
+      player.addListener("player_state_changed", (state) => {
+        if (!state || !state.track_window?.current_track) {
+          spotifyPlayerIsPlaying = false;
+          return;
+        }
+        spotifyPlayerIsPlaying = !state.paused;
+        const track = state.track_window.current_track;
+        const artists = (track.artists || []).map((a) => a.name).join(", ");
+        lblSpotifyPlayer.style.color = state.paused ? "var(--muted)" : "#86efac";
+        lblSpotifyPlayer.textContent = state.paused
+          ? `Pausado na Kiki: ${track.name} (${artists})`
+          : `Tocando na Kiki: ${track.name} (${artists})`;
+        updateSpotifyDucking(currentState);
+      });
+
+      player.addListener("initialization_error", ({ message }) => {
+        lblSpotifyPlayer.style.color = "var(--amber)";
+        lblSpotifyPlayer.textContent =
+          "Este navegador não suportou o player embutido (DRM); o controle no PC/celular continua normal.";
+        addLog(`Spotify SDK init error: ${message}`, "log-err");
+      });
+
+      player.addListener("authentication_error", ({ message }) => {
+        lblSpotifyPlayer.style.color = "var(--amber)";
+        lblSpotifyPlayer.textContent =
+          'Clique em "Reconectar Spotify" para atualizar a permissão do player da Kiki.';
+        addLog(`Spotify SDK auth error: ${message}`, "log-err");
+      });
+
+      player.addListener("account_error", ({ message }) => {
+        lblSpotifyPlayer.style.color = "var(--amber)";
+        lblSpotifyPlayer.textContent = "O player embutido exige conta Spotify Premium.";
+        addLog(`Spotify SDK account error: ${message}`, "log-err");
+      });
+
+      spotifyPlayer = player;
+      player.connect();
+    }
+
+    function loadSpotifyWebPlaybackSdk() {
+      if (window.Spotify && window.Spotify.Player) {
+        setupSpotifyPlayerInstance();
+        return;
+      }
+      if (spotifySdkLoaded) return;
+      spotifySdkLoaded = true;
+      lblSpotifyPlayer.textContent = 'Conectando player embutido "Kiki (Mesa)"...';
+
+      window.onSpotifyWebPlaybackSDKReady = () => {
+        setupSpotifyPlayerInstance();
+      };
+
+      const script = document.createElement("script");
+      script.src = "https://sdk.scdn.co/spotify-player.js";
+      script.async = true;
+      script.onerror = () => {
+        lblSpotifyPlayer.style.color = "var(--amber)";
+        lblSpotifyPlayer.textContent = "Não foi possível carregar o SDK do Spotify.";
+      };
+      document.body.appendChild(script);
+    }
+
     async function refreshSpotifyStatus() {
       try {
         const res = await fetch("/auth/spotify/status");
@@ -1475,16 +1626,25 @@
           btnSpotifyConnect.disabled = true;
           lblSpotifyInfo.textContent =
             "Configure SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET no backend/.env para conectar.";
+          lblSpotifyPlayer.textContent = "";
           return;
         }
         btnSpotifyConnect.disabled = false;
         if (data.connected) {
           lblSpotifyStatus.textContent = "conectado";
           btnSpotifyConnect.textContent = "Reconectar Spotify";
-          lblSpotifyInfo.textContent = `Conectado como: ${data.displayName || "Spotify Premium"}. Abra o Spotify no PC ou celular para tocar!`;
+          lblSpotifyInfo.textContent = `Conectado como: ${data.displayName || "Spotify Premium"}.`;
+          if (data.hasStreamingScope) {
+            loadSpotifyWebPlaybackSdk();
+          } else {
+            lblSpotifyPlayer.style.color = "var(--amber)";
+            lblSpotifyPlayer.textContent =
+              'Clique 1 vez em "Reconectar Spotify" acima para ativar o player embutido "Kiki (Mesa)".';
+          }
         } else {
           lblSpotifyStatus.textContent = "pronto para conectar";
           lblSpotifyInfo.textContent = "Clique acima para autorizar sua conta Spotify Premium.";
+          lblSpotifyPlayer.textContent = "";
         }
       } catch {
         lblSpotifyStatus.textContent = "erro ao checar";
@@ -1493,6 +1653,13 @@
 
     btnSpotifyConnect.addEventListener("click", () => {
       window.location.href = "/auth/spotify/start";
+    });
+
+    // Evita deixar dispositivos "Kiki (Mesa)" fantasma no Spotify ao recarregar/fechar a aba
+    window.addEventListener("beforeunload", () => {
+      if (spotifyPlayer && typeof spotifyPlayer.disconnect === "function") {
+        spotifyPlayer.disconnect();
+      }
     });
 
     connectWs();
