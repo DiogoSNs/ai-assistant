@@ -88,6 +88,21 @@ export const PersonaModeSchema = z.enum([
 ]);
 export type PersonaMode = z.infer<typeof PersonaModeSchema>;
 
+/** Comandos suportados pela ponte segura Cérebro (Nuvem) -> PC Desktop Windows. */
+export const PcBridgeCommandSchema = z.enum([
+  "get_status",
+  "set_volume",
+  "adjust_volume",
+  "restore_volume",
+  "set_mute",
+  "media_control",
+  "open_app",
+  "lock",
+  "sleep",
+  "shutdown",
+]);
+export type PcBridgeCommand = z.infer<typeof PcBridgeCommandSchema>;
+
 /** Opção de voz disponível para síntese TTS. */
 export const VoiceOptionSchema = z.object({
   id: z.string(),
@@ -109,6 +124,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     capabilities: z
       .object({
         audio: z.boolean().optional(),
+        pcControl: z.boolean().optional(),
+        alwaysStandby: z.boolean().optional(),
       })
       .optional(),
   }),
@@ -144,7 +161,17 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   /** Sinaliza o fim da captura de voz ou expiração da janela de escuta. */
   z.object({
     type: z.literal("listen_stop"),
-    reason: z.enum(["speech_end", "follow_up_timeout", "manual"]).optional(),
+    reason: z
+      .enum([
+        "speech_end",
+        "follow_up_timeout",
+        "no_speech_timeout",
+        "max_recording_timeout",
+        "mic_unavailable",
+        "tap_cancel",
+        "manual",
+      ])
+      .optional(),
   }),
 
   /** Entrada textual do usuário (usada em testes, CLI, fallback ou frase com wake word). */
@@ -182,6 +209,15 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   /** Interrupção da fala do assistente pelo usuário (barge-in). */
   z.object({
     type: z.literal("interrupt"),
+  }),
+
+  /** Resposta do app Desktop Windows para um comando de controle do PC enviado pela nuvem. */
+  z.object({
+    type: z.literal("pc_command_result"),
+    requestId: z.string().min(1),
+    ok: z.boolean(),
+    data: z.record(z.string(), z.unknown()).optional(),
+    error: z.string().optional(),
   }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -261,6 +297,14 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     frameMode: z.enum(["round", "fullscreen"]).optional(),
     visualMode: z.enum(["hybrid", "vector", "mochi"]).optional(),
     subtitles: z.boolean().optional(),
+  }),
+
+  /** Envia um comando de controle local do PC Windows para o app Desktop conectado. */
+  z.object({
+    type: z.literal("pc_command"),
+    requestId: z.string().min(1),
+    command: PcBridgeCommandSchema,
+    args: z.record(z.string(), z.unknown()).optional(),
   }),
 
   /** Erro estruturado para evitar quedas silenciosas ou mensagens inválidas. */

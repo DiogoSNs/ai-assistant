@@ -255,6 +255,9 @@ export class AssistantSession {
       case "user_audio":
         await this.handleUserAudio(message.audioBase64, message.mimeType);
         return;
+
+      case "pc_command_result":
+        return;
     }
   }
 

@@ -38,6 +38,7 @@ import { createGmailReadTool } from "./tools/google/gmailTools.js";
 import { createGoogleTasksTools } from "./tools/google/tasksTools.js";
 import { createLongTermMemoryTools } from "./tools/memoryTools.js";
 import { ToolRegistry } from "./tools/registry.js";
+import { createPcControlTool } from "./tools/pcTools.js";
 import { createSelfConfigTools } from "./tools/selfConfigTools.js";
 import { createSmartHomeTools } from "./tools/smartHomeTools.js";
 import { createSpotifyTools } from "./tools/spotify/spotifyTools.js";
@@ -58,6 +59,7 @@ import {
   SqliteVirtualHomeStore,
   initKikiSqliteSchema,
 } from "./worker/sqliteStores.js";
+import { RemotePcBridgeProvider } from "./worker/remotePcBridge.js";
 
 // ============================================================================
 // Runtime Cloudflare Workers 24/7 (Etapa 6A — ADR #007)
@@ -100,7 +102,9 @@ interface RuntimeBundle {
 export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
   private readonly kv: SqliteKvStore;
   private readonly mochiGifs: SqliteMochiGifStore;
+  private readonly pcBridge = new RemotePcBridgeProvider();
   private bundle: RuntimeBundle | null = null;
+  private socketSeq = 0;
 
   constructor(ctx: DurableObjectState, env: WorkerSecretsEnv) {
     super(ctx, env);
@@ -226,12 +230,14 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
     for (const shTool of createSmartHomeTools(smartHome)) {
       tools.register(shTool);
     }
+    tools.register(createPcControlTool(this.pcBridge));
     for (const selfTool of createSelfConfigTools({
       hasTavilySearch: Boolean(env.TAVILY_API_KEY?.trim()),
       hasGeminiSearch: Boolean(env.GEMINI_API_KEY?.trim()),
       googleAuth,
       spotifyAuth,
       smartHome,
+      pcControl: this.pcBridge,
     })) {
       tools.register(selfTool);
     }
@@ -254,6 +260,7 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       googleAuth,
       spotifyAuth,
       smartHome,
+      pcControl: this.pcBridge,
     });
 
     app.get("/api/admin/status", (c) => {
@@ -319,6 +326,8 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
     const client = pair[0];
     const server = pair[1];
     server.accept();
+    this.socketSeq += 1;
+    const socketId = `ws-${Date.now()}-${this.socketSeq}`;
 
     const send = (message: ServerMessage) => {
       try {
@@ -372,14 +381,25 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
         return;
       }
 
+      if (parsed.data.type === "hello" && parsed.data.capabilities?.pcControl) {
+        this.pcBridge.attach(socketId, send);
+      }
+
+      if (parsed.data.type === "pc_command_result") {
+        this.pcBridge.handleResult(parsed.data);
+        return;
+      }
+
       void session.handleMessage(parsed.data);
     });
 
     server.addEventListener("close", () => {
+      this.pcBridge.detach(socketId);
       session.dispose();
     });
 
     server.addEventListener("error", () => {
+      this.pcBridge.detach(socketId);
       session.dispose();
     });
 

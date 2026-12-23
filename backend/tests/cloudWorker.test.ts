@@ -18,6 +18,8 @@ import {
   initKikiSqliteSchema,
   type SqliteExecutor,
 } from "../src/worker/sqliteStores.js";
+import { RemotePcBridgeProvider } from "../src/worker/remotePcBridge.js";
+import type { ServerMessage } from "../src/protocol/messages.js";
 
 /** Mock leve em memória do SqlStorage síncrono do Durable Object. */
 function createInMemorySql(): SqliteExecutor {
@@ -176,5 +178,43 @@ describe("Etapa 6A — Segurança por PIN e Persistência SQLite (Cloudflare Wor
     expect(gifStore.getCatalog().total).toBe(1);
     expect(gifStore.readGif("happy.gif")).toEqual(gifBytes);
     expect(gifStore.readGif("../evil.gif")).toBeNull();
+  });
+
+  it("despacha comandos da ponte PC via WebSocket (volume e abrir app) e falha com segurança se desconectar", async () => {
+    const bridge = new RemotePcBridgeProvider(1_000);
+    expect(bridge.isAvailable()).toBe(false);
+
+    const sent: ServerMessage[] = [];
+    bridge.attach("ws-desktop-1", (msg) => {
+      sent.push(msg);
+      if (msg.type === "pc_command") {
+        if (msg.command === "set_volume") {
+          bridge.handleResult({
+            requestId: msg.requestId,
+            ok: true,
+            data: { volumePercent: 65, muted: false },
+          });
+        } else if (msg.command === "open_app") {
+          bridge.handleResult({
+            requestId: msg.requestId,
+            ok: true,
+            data: { app: "Spotify" },
+          });
+        }
+      }
+    });
+
+    expect(bridge.isAvailable()).toBe(true);
+    const vol = await bridge.setVolume(65);
+    expect(vol.volumePercent).toBe(65);
+    expect(vol.muted).toBe(false);
+
+    const app = await bridge.openApp("spotify");
+    expect(app).toEqual({ ok: true, app: "Spotify" });
+    expect(sent).toHaveLength(2);
+
+    bridge.detach("ws-desktop-1");
+    expect(bridge.isAvailable()).toBe(false);
+    await expect(bridge.setVolume(40)).rejects.toThrow(/app Desktop/i);
   });
 });
