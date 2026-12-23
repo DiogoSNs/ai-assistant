@@ -2003,28 +2003,32 @@
     async function beginWindowDrag(ev) {
       ev.preventDefault();
       ev.stopPropagation();
-      const pos = await desktopApi.getWindowPosition();
-      winDrag = {
+      // Registra o arrasto e captura o ponteiro antes de esperar a posição da janela
+      const drag = {
         startScreenX: ev.screenX,
         startScreenY: ev.screenY,
-        winX: pos.x,
-        winY: pos.y,
+        winX: null,
+        winY: null,
         pointerId: ev.pointerId,
         target: ev.currentTarget,
       };
+      winDrag = drag;
       try {
-        ev.currentTarget.setPointerCapture(ev.pointerId);
+        drag.target.setPointerCapture(drag.pointerId);
       } catch {}
+      const pos = await desktopApi.getWindowPosition();
+      drag.winX = pos.x;
+      drag.winY = pos.y;
     }
 
     function moveWindowDrag(ev) {
-      if (!winDrag) return;
+      if (!winDrag || winDrag.winX === null) return;
       const nx = winDrag.winX + (ev.screenX - winDrag.startScreenX);
       const ny = winDrag.winY + (ev.screenY - winDrag.startScreenY);
       desktopApi.setWindowPosition(nx, ny);
     }
 
-    function endWindowDrag(ev) {
+    function endWindowDrag() {
       if (!winDrag) return;
       try {
         winDrag.target.releasePointerCapture(winDrag.pointerId);
@@ -2034,9 +2038,6 @@
 
     if (dragBar) {
       dragBar.addEventListener("pointerdown", beginWindowDrag);
-      dragBar.addEventListener("pointermove", moveWindowDrag);
-      dragBar.addEventListener("pointerup", endWindowDrag);
-      dragBar.addEventListener("pointercancel", endWindowDrag);
     }
 
     faceShell.addEventListener(
@@ -2050,6 +2051,7 @@
     );
     window.addEventListener("pointermove", moveWindowDrag);
     window.addEventListener("pointerup", endWindowDrag);
+    window.addEventListener("pointercancel", endWindowDrag);
 
     faceShell.addEventListener("contextmenu", (e) => {
       e.preventDefault();
