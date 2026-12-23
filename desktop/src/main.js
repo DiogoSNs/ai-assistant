@@ -704,8 +704,12 @@ app.whenReady().then(() => {
   });
 
   ipcMain.on("wakeworker:wake-detected", (ev, payload) => {
-    if (!isWakeWorker(ev)) return;
-    mainWindow?.webContents.send("kiki:wake-word", payload);
+    if (!isWakeWorker(ev) || !mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible()) {
+      mainWindow.showInactive(); // aparece sem tirar o foco do programa ou jogo em uso
+      rebuildTrayMenu();
+    }
+    mainWindow.webContents.send("kiki:wake-word", payload);
   });
 
   ipcMain.on("wakeworker:interrupt-detected", (ev, payload) => {
