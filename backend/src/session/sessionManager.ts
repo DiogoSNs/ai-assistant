@@ -37,6 +37,13 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   voiceTimeoutMs: 15_000,
 };
 
+/** Tempo máximo ouvindo sem nenhum sinal do cliente (ex.: microfone travou). */
+const LISTENING_WATCHDOG_MS = 60_000;
+
+/** Folga + tempo por caractere para o áudio tocar antes de desistir do `playback_end`. */
+const PLAYBACK_WATCHDOG_BASE_MS = 15_000;
+const PLAYBACK_WATCHDOG_PER_CHAR_MS = 120;
+
 /**
  * Comando DIRETO para a Kiki dormir. A frase inteira precisa ser o comando (com
  * vocativos/cortesias em volta), senão "que horas meu irmão vai dormir?" a desligaria.
@@ -117,6 +124,7 @@ export class AssistantSession {
 
   private followUpTimer: ReturnType<typeof setTimeout> | null = null;
   private standbyTimer: ReturnType<typeof setTimeout> | null = null;
+  private playbackTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly scheduledTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly confirmation = new ConfirmationManager();
   private activeAbortController: AbortController | null = null;
@@ -232,6 +240,7 @@ export class AssistantSession {
         if (this.state === "listening") {
           this.clearTimers();
           this.transition("listening", "curious", undefined, false, "speech_detected");
+          this.armListeningTimeout(LISTENING_WATCHDOG_MS, "listening_timeout");
         }
         return;
 
@@ -328,7 +337,8 @@ export class AssistantSession {
         controller.signal,
       );
 
-      if (this.isTurnStale(turnId) || controller.signal.aborted) return;
+      clearTimeout(timeout);
+      if (this.isTurnStale(turnId)) return;
 
       const text = sttResult.text.trim();
       if (isNonSpeechTranscript(text)) {
@@ -340,9 +350,13 @@ export class AssistantSession {
       this.emit({ type: "transcript", text });
       await this.handleUserText(text, turnId);
     } catch (err) {
-      if (this.isTurnStale(turnId) || controller.signal.aborted) return;
-      const message =
-        err instanceof Error ? err.message : "Falha na transcrição de áudio.";
+      // Todo cancelamento intencional troca o turno; abortado com turno ativo = estourou o tempo
+      if (this.isTurnStale(turnId)) return;
+      const message = controller.signal.aborted
+        ? "A transcrição demorou demais. Pode repetir?"
+        : err instanceof Error
+          ? err.message
+          : "Falha na transcrição de áudio.";
       this.transition("error", "confused", undefined, false, "stt_error");
       this.emit({ type: "error", code: "STT_ERROR", message });
       this.enterStandby("error_recovery");
@@ -395,16 +409,11 @@ export class AssistantSession {
       });
 
       // Se houver áudio ativo, deixa a Kiki falar a despedida antes de dormir
-      const audioSent = await this.maybeSynthesizeAndEmitAudio(
-        goodbye,
-        currentMode,
-        turnId,
-      );
+      this.pendingSleepAfterPlayback = true;
+      const willPlay = await this.speakOnClient(goodbye, currentMode, turnId);
       if (this.isTurnStale(turnId)) return;
 
-      if (audioSent) {
-        this.pendingSleepAfterPlayback = true;
-      } else {
+      if (!willPlay) {
         this.enterSleeping("user_command");
       }
       return;
@@ -538,18 +547,11 @@ export class AssistantSession {
 
       // 4. Se o cliente suporta áudio, gera MP3 e aguarda 'playback_end' antes de abrir os 5s (ou ir para standby)
       if (this.audioEnabled) {
-        const audioSent = await this.maybeSynthesizeAndEmitAudio(
-          turn.text,
-          turn.mode,
-          turnId,
-        );
-        if (this.isTurnStale(turnId)) return;
-        if (audioSent) {
-          return;
-        }
+        const willPlay = await this.speakOnClient(turn.text, turn.mode, turnId);
+        if (this.isTurnStale(turnId) || willPlay) return;
       }
 
-      // Sem áudio (CLI de texto ou fallback de TTS): vai direto para standby após música ou abre janela de 5s
+      // Sem áudio (CLI de texto ou nenhum TTS configurado): vai direto para standby após música ou abre janela de 5s
       if (this.pendingStandbyAfterPlayback) {
         this.pendingStandbyAfterPlayback = false;
         this.enterStandby("music_started");
@@ -577,9 +579,10 @@ export class AssistantSession {
 
   /**
    * Sintetiza a resposta em áudio quando o cliente suporta áudio e há TTSProvider.
-   * Retorna `true` se o áudio foi enviado ao cliente (que depois enviará `playback_end`).
+   * Retorna `true` se o cliente vai falar (MP3 enviado, ou voz local após `TTS_ERROR`) e
+   * depois mandará `playback_end`. Um temporizador de segurança cobre o aviso perdido.
    */
-  private async maybeSynthesizeAndEmitAudio(
+  private async speakOnClient(
     text: string,
     mode: PersonaMode,
     turnId: number,
@@ -602,10 +605,9 @@ export class AssistantSession {
         controller.signal,
       );
 
-      if (this.isTurnStale(turnId) || controller.signal.aborted) {
-        return false;
-      }
+      if (this.isTurnStale(turnId)) return false;
 
+      this.armPlaybackTimeout(text);
       this.emit({
         type: "assistant_audio",
         audioBase64: Buffer.from(ttsResult.audio).toString("base64"),
@@ -614,18 +616,21 @@ export class AssistantSession {
       });
       return true;
     } catch (err) {
-      if (this.isTurnStale(turnId) || controller.signal.aborted) {
-        return false;
-      }
-      const message =
-        err instanceof Error ? err.message : "Falha ao sintetizar voz (TTS).";
-      // Avisa o cliente para acionar fallback local (ex.: voz do navegador)
+      if (this.isTurnStale(turnId)) return false;
+      const message = controller.signal.aborted
+        ? "A voz demorou demais; usando a voz do aparelho."
+        : err instanceof Error
+          ? err.message
+          : "Falha ao sintetizar voz (TTS).";
+      // Avisa o cliente para falar com a voz local. Continuamos em 'speaking' até ele
+      // terminar, senão o microfone abriria e gravaria a própria Kiki.
+      this.armPlaybackTimeout(text);
       this.emit({
         type: "error",
         code: "TTS_ERROR",
         message,
       });
-      return false;
+      return true;
     } finally {
       clearTimeout(timeout);
       if (this.activeAbortController === controller) {
@@ -637,6 +642,7 @@ export class AssistantSession {
   /** Chamado pelo cliente quando o áudio da Kiki termina de tocar no alto-falante. */
   private handlePlaybackEnd(): void {
     if (this.state !== "speaking") return;
+    this.clearTimers();
 
     if (this.pendingSleepAfterPlayback) {
       this.pendingSleepAfterPlayback = false;
@@ -679,14 +685,27 @@ export class AssistantSession {
     this.clearTimers();
     this.transition("listening", "curious", undefined, followUp, reason);
 
-    // Na janela de continuação, se passar o tempo sem fala, retorna para standby
+    // Sem fala na janela de continuação, ou sem sinal do cliente, retorna para standby
     if (followUp) {
-      this.followUpTimer = setTimeout(() => {
-        if (this.state === "listening") {
-          this.enterStandby("follow_up_timeout");
-        }
-      }, this.config.followUpWindowMs);
+      this.armListeningTimeout(this.config.followUpWindowMs, "follow_up_timeout");
+    } else {
+      this.armListeningTimeout(LISTENING_WATCHDOG_MS, "listening_timeout");
     }
+  }
+
+  private armListeningTimeout(delayMs: number, reason: string): void {
+    this.followUpTimer = setTimeout(() => {
+      if (this.state === "listening") this.enterStandby(reason);
+    }, delayMs);
+  }
+
+  /** Segue a conversa se o cliente nunca avisar que terminou de falar. */
+  private armPlaybackTimeout(text: string): void {
+    if (this.playbackTimer) clearTimeout(this.playbackTimer);
+    this.playbackTimer = setTimeout(
+      () => this.handlePlaybackEnd(),
+      PLAYBACK_WATCHDOG_BASE_MS + text.length * PLAYBACK_WATCHDOG_PER_CHAR_MS,
+    );
   }
 
   private enterSleeping(reason: string): void {
@@ -741,26 +760,34 @@ export class AssistantSession {
       clearTimeout(this.standbyTimer);
       this.standbyTimer = null;
     }
+    if (this.playbackTimer) {
+      clearTimeout(this.playbackTimer);
+      this.playbackTimer = null;
+    }
   }
 
   /** Agenda um timer/lembrete proativo que faz a Kiki avisar o Didi quando o tempo acaba. */
   private scheduleProactiveTimer(delayMs: number, label: string): void {
     const handle = setTimeout(() => {
       this.scheduledTimers.delete(handle);
-      void this.triggerTimerAlert(label);
+      void this.triggerTimerAlert([label], false);
     }, delayMs);
     this.scheduledTimers.add(handle);
   }
 
-  private async triggerTimerAlert(label: string): Promise<void> {
+  private async triggerTimerAlert(labels: string[], late: boolean): Promise<void> {
     if (this.disposed) return;
-    const alertText = `Ei Didi! O seu lembrete acabou: ${label}!`;
+    const what = labels.join("; ");
+    const alertText = late
+      ? `Ei Didi! Enquanto eu estava desconectada, passou a hora de: ${what}.`
+      : `Ei Didi! O seu lembrete acabou: ${what}!`;
 
     this.activeTurnId += 1;
     const turnId = this.activeTurnId;
     this.clearTimers();
     this.cancelActiveWork();
     this.pendingSleepAfterPlayback = false;
+    this.pendingStandbyAfterPlayback = false;
     this.transition("speaking", "surprised", "setting_timer", false, "timer_alert");
     this.emit({
       type: "assistant_text",
@@ -772,12 +799,12 @@ export class AssistantSession {
     });
 
     if (this.audioEnabled) {
-      const audioSent = await this.maybeSynthesizeAndEmitAudio(
+      const willPlay = await this.speakOnClient(
         alertText,
         this.brain.currentMode,
         turnId,
       );
-      if (this.isTurnStale(turnId) || audioSent) return;
+      if (this.isTurnStale(turnId) || willPlay) return;
     }
 
     if (!this.isTurnStale(turnId)) {

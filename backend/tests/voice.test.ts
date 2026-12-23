@@ -213,9 +213,67 @@ describe("Pipeline de Voz na AssistantSession (STT -> Cérebro -> TTS -> playbac
     await session.handleMessage({ type: "user_text", text: "Olá!" });
 
     expect(events.some((e) => e.type === "error" && e.code === "TTS_ERROR")).toBe(true);
-    // Mesmo sem áudio do servidor, a janela de 5s abre normalmente
+    // O cliente fala com a voz local: só abre o microfone quando ele avisar que terminou
+    expect(session.state).toBe("speaking");
+    await session.handleMessage({ type: "playback_end" });
     expect(session.state).toBe("listening");
 
+    session.dispose();
+  });
+
+  /** Provedor que nunca responde e só termina quando é abortado. */
+  const hangUntilAbort = (signal?: AbortSignal) =>
+    new Promise<never>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+
+  const hello = {
+    type: "hello",
+    deviceId: "voice-test",
+    clientType: "simulator",
+    protocolVersion: PROTOCOL_VERSION,
+    capabilities: { audio: true },
+  } as const;
+
+  it("sai de 'thinking' com STT_ERROR quando a transcrição estoura o tempo", async () => {
+    vi.useFakeTimers();
+    const events: ServerMessage[] = [];
+    const session = new AssistantSession((msg) => events.push(msg), {
+      config: { voiceTimeoutMs: 1_000 },
+      stt: { name: "lento", transcribe: (_a, _m, signal) => hangUntilAbort(signal) },
+    });
+    await session.handleMessage({ type: "wake" });
+    const turn = session.handleMessage({
+      type: "user_audio",
+      audioBase64: "AAAA",
+      mimeType: "audio/webm",
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await turn;
+
+    expect(events.some((e) => e.type === "error" && e.code === "STT_ERROR")).toBe(true);
+    expect(session.state).toBe("standby");
+    session.dispose();
+  });
+
+  it("avisa TTS_ERROR no timeout da voz e não fica presa em 'speaking' sem playback_end", async () => {
+    vi.useFakeTimers();
+    const events: ServerMessage[] = [];
+    const session = new AssistantSession((msg) => events.push(msg), {
+      config: { voiceTimeoutMs: 1_000, followUpWindowMs: 2_000 },
+      tts: { name: "lento", synthesize: (_t, _o, signal) => hangUntilAbort(signal) },
+    });
+    await session.handleMessage(hello);
+    await session.handleMessage({ type: "wake" });
+    const turn = session.handleMessage({ type: "user_text", text: "Olá!" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await turn;
+
+    expect(events.some((e) => e.type === "error" && e.code === "TTS_ERROR")).toBe(true);
+    expect(session.state).toBe("speaking");
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(session.state).toBe("standby");
     session.dispose();
   });
 });
