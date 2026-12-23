@@ -204,6 +204,9 @@
   let mochiHideTimer = null;
   let mochiIdleTimer = null;
   let mochiVisible = false;
+  let mochiShowId = 0;
+  let mochiObjectUrl = null;
+  const mochiBlobs = new Map(); // GIFs já baixados nesta sessão (uns 2 MB no total)
 
   // Contagem regressiva de sono (-10s tired -> -5s yawn -> 0s sleeping -> +30s tela preta OLED)
   const SLEEP_BLACKOUT_DELAY_MS = 30_000;
@@ -323,12 +326,36 @@
     } catch {}
   }
 
-  function showMochiGif(filename, durationMs = 4600, infoLabel = "") {
+  async function loadMochiBlob(filename) {
+    const cached = mochiBlobs.get(filename);
+    if (cached) return cached;
+    const res = await fetch(`/api/mochi-gifs/${encodeURIComponent(filename)}`);
+    if (!res.ok) throw new Error(`GIF ${filename}: HTTP ${res.status}`);
+    const blob = await res.blob();
+    mochiBlobs.set(filename, blob);
+    return blob;
+  }
+
+  async function showMochiGif(filename, durationMs = 4600, infoLabel = "") {
     if (!filename) return;
     clearTimeout(mochiHideTimer);
     mochiVisible = true;
-    // Cache-bust leve apenas quando repete o mesmo GIF para reiniciar do frame 0
-    mochiImg.src = `/api/mochi-gifs/${encodeURIComponent(filename)}?t=${Date.now()}`;
+    mochiShowId += 1;
+    const showId = mochiShowId;
+    try {
+      const blob = await loadMochiBlob(filename);
+      if (showId !== mochiShowId) return;
+      // Um endereço novo a cada exibição recomeça a animação do primeiro quadro, sem baixar de novo
+      const previousUrl = mochiObjectUrl;
+      mochiObjectUrl = URL.createObjectURL(blob);
+      mochiImg.src = mochiObjectUrl;
+      if (previousUrl) URL.revokeObjectURL(previousUrl);
+      await mochiImg.decode();
+    } catch {
+      if (showId === mochiShowId) hideMochiGif();
+      return;
+    }
+    if (showId !== mochiShowId) return;
     mochiOverlay.classList.add("visible");
     if (infoLabel) {
       lblScaleInfo.textContent = infoLabel;
@@ -343,6 +370,7 @@
   function hideMochiGif() {
     clearTimeout(mochiHideTimer);
     mochiHideTimer = null;
+    mochiShowId += 1; // descarta um GIF que ainda esteja carregando
     mochiVisible = false;
     mochiOverlay.classList.remove("visible");
   }
@@ -392,7 +420,10 @@
     lastScaleTapAt = now;
 
     if (visualMode !== "vector" && mochiCatalog.available && mochiCatalog.scales.length > 0) {
+      // A escala vetorial usa os mesmos índices e pode ter ido além do que há em GIFs
+      currentScaleIdx %= mochiCatalog.scales.length;
       const scale = mochiCatalog.scales[currentScaleIdx];
+      currentStepIdx %= scale.files.length;
       const file = scale.files[currentStepIdx];
       const stepNum = currentStepIdx + 1;
       const totalInScale = scale.files.length;
@@ -1398,6 +1429,24 @@
       lblSpotifyMini.textContent = 'Spotify: "Kiki (Mesa)" online';
     });
 
+    player.addListener("not_ready", () => {
+      spotifyPlayerReady = false;
+      spotifyPlayerIsPlaying = false;
+      applyMusicFaceState();
+      lblSpotifyMini.textContent = 'Spotify: "Kiki (Mesa)" offline';
+    });
+    const showSpotifyProblem = (text) => () => {
+      spotifyPlayerReady = false;
+      setConnBadge(badgeSpotify, "warn", "Atenção");
+      lblSpotifyMini.textContent = text;
+    };
+    player.addListener("initialization_error", showSpotifyProblem("Este navegador não toca Spotify"));
+    player.addListener("authentication_error", showSpotifyProblem("Login expirado. Toque em Reconectar"));
+    player.addListener("account_error", showSpotifyProblem("Tocar na Kiki exige Spotify Premium"));
+    player.addListener("playback_error", () => {
+      lblSpotifyMini.textContent = "Spotify: não consegui tocar esta faixa";
+    });
+
     player.addListener("player_state_changed", (state) => {
       if (!state || !state.track_window?.current_track) {
         spotifyPlayerIsPlaying = false;
@@ -1422,11 +1471,12 @@
    * para ativar a onda sonora (dancing) mesmo quando a música toca fora do navegador!
    */
   async function syncExternalSpotifyPlayback() {
-    if (currentState !== "standby") return;
+    if (currentState !== "standby" || document.hidden) return;
     try {
       const res = await fetch("/api/spotify/playback");
       if (!res.ok) return;
       const data = await res.json();
+      if (data.connected === false) stopSpotifyPolling(); // ao conectar, a página recarrega
       externalSpotifyIsPlaying = Boolean(data.isPlaying);
       applyMusicFaceState();
       if (data.isPlaying && data.trackName) {
