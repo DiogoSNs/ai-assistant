@@ -62,6 +62,13 @@ const readPublicAsset = (filename: string): string | undefined => {
     return undefined;
   }
 };
+const readPublicBinary = (filename: string): Uint8Array<ArrayBuffer> | undefined => {
+  try {
+    return new Uint8Array(readFileSync(resolve(publicDir, filename)));
+  } catch {
+    return undefined;
+  }
+};
 const getVoiceTestHtml = () => readPublicAsset("voice.html");
 const mochiGifs = new FileMochiGifStore();
 
@@ -83,6 +90,7 @@ registerRoutes(app, {
   defaultVoice,
   voiceTestHtml: getVoiceTestHtml,
   readPublicAsset,
+  readPublicBinary,
   mochiGifs,
   googleAuth,
   spotifyAuth,

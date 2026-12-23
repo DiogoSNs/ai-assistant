@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
-import { registerRoutes } from "./app.js";
+import { PNG_ICON_PATHS, registerRoutes } from "./app.js";
 import { BrainService } from "./brain/brainService.js";
 import { LLMRouter } from "./brain/llmRouter.js";
 import {
@@ -420,7 +420,11 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
   }
 }
 
-const PUBLIC_ASSET_PATHS = new Set(["/manifest.json", "/icon.svg"]);
+const PUBLIC_ASSET_PATHS = new Set([
+  "/manifest.json",
+  "/icon.svg",
+  ...PNG_ICON_PATHS,
+]);
 const PROTECTED_ASSET_PATHS = new Set([
   "/",
   "/index.html",

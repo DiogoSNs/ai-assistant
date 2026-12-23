@@ -35,6 +35,14 @@ import {
   type TTSProvider,
 } from "./voice/types.js";
 
+/** Ícones do app instalado no celular; públicos porque o Android os baixa sem o PIN. */
+export const PNG_ICON_PATHS = [
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-maskable-512.png",
+  "/apple-touch-icon.png",
+] as const;
+
 export interface RegisterRoutesOptions {
   /** Adaptador de WebSocket específico do runtime (Node.js local; opcional no Durable Object). */
   upgradeWebSocket?: UpgradeWebSocket;
@@ -54,6 +62,8 @@ export interface RegisterRoutesOptions {
   voiceTestHtml?: string | (() => string | undefined);
   /** Leitor opcional de arquivos públicos do Corpo Virtual (/ e assets PWA). */
   readPublicAsset?: (filename: string) => string | undefined;
+  /** Ícones PNG (binário); na nuvem quem entrega é a borda. */
+  readPublicBinary?: (filename: string) => Uint8Array<ArrayBuffer> | undefined;
   /** Catálogo local opcional dos GIFs do Mochi (pasta gitignored). */
   mochiGifs?: MochiGifStore;
   /** Gerenciador opcional de OAuth 2.0 do Google (Agenda, Gmail, Tasks). */
@@ -108,6 +118,7 @@ export function registerRoutes(
     defaultVoice,
     voiceTestHtml,
     readPublicAsset,
+    readPublicBinary,
     mochiGifs,
     googleAuth,
     spotifyAuth,
@@ -131,6 +142,7 @@ export function registerRoutes(
       "/health",
       "/manifest.json",
       "/icon.svg",
+      ...PNG_ICON_PATHS,
       "/auth/pin",
     ]);
 
@@ -288,6 +300,16 @@ export function registerRoutes(
         ? c.body(svg, 200, { "Content-Type": "image/svg+xml; charset=utf-8" })
         : c.text("icon.svg não encontrado.", 404);
     });
+  }
+  if (readPublicBinary) {
+    for (const path of PNG_ICON_PATHS) {
+      app.get(path, (c) => {
+        const png = readPublicBinary(path.slice(1));
+        return png
+          ? c.body(png, 200, { "Content-Type": "image/png" })
+          : c.text("Ícone não encontrado.", 404);
+      });
+    }
   }
 
   // Catálogo e arquivos de GIFs locais do Mochi (pasta gitignored)

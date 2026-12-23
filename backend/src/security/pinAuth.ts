@@ -204,6 +204,7 @@ export function renderPinUnlockHtml(nextPath: string = "/"): string {
   <title>Kiki</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <style>
     * { box-sizing: border-box; }
     html, body {
