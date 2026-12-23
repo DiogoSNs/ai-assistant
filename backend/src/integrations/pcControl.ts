@@ -26,6 +26,7 @@ export interface PcControlProvider {
   restoreVolume(): Promise<PcAudioStatus>;
   setMute(muted: boolean): Promise<PcAudioStatus>;
   mediaControl(action: PcMediaAction): Promise<{ ok: true; action: PcMediaAction }>;
+  openApp?(appName: string): Promise<{ ok: true; app: string }>;
   lockScreen(): Promise<{ ok: true; action: "lock" }>;
   sleepPc(): Promise<{ ok: true; action: "sleep" }>;
   shutdownPc(): Promise<{ ok: true; action: "shutdown" }>;
@@ -298,6 +299,44 @@ export class WindowsPcControlProvider implements PcControlProvider {
     return { ok: true, action };
   }
 
+  public async openApp(appName: string): Promise<{ ok: true; app: string }> {
+    this.assertEnabled();
+    const key = appName
+      .trim()
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+
+    const APP_COMMANDS: Record<string, { label: string; ps: string }> = {
+      spotify: { label: "Spotify", ps: "Start-Process 'spotify:'" },
+      chrome: { label: "Google Chrome", ps: "Start-Process 'chrome.exe'" },
+      "google chrome": { label: "Google Chrome", ps: "Start-Process 'chrome.exe'" },
+      edge: { label: "Microsoft Edge", ps: "Start-Process 'msedge.exe'" },
+      vscode: { label: "VS Code", ps: "Start-Process 'code'" },
+      "vs code": { label: "VS Code", ps: "Start-Process 'code'" },
+      discord: { label: "Discord", ps: "Start-Process 'discord:'" },
+      whatsapp: { label: "WhatsApp", ps: "Start-Process 'whatsapp:'" },
+      calculadora: { label: "Calculadora", ps: "Start-Process 'calc.exe'" },
+      calc: { label: "Calculadora", ps: "Start-Process 'calc.exe'" },
+      notepad: { label: "Bloco de Notas", ps: "Start-Process 'notepad.exe'" },
+      "bloco de notas": { label: "Bloco de Notas", ps: "Start-Process 'notepad.exe'" },
+      explorador: { label: "Explorador de Arquivos", ps: "Start-Process 'explorer.exe'" },
+      arquivos: { label: "Explorador de Arquivos", ps: "Start-Process 'explorer.exe'" },
+      terminal: { label: "Terminal", ps: "Start-Process 'wt.exe'" },
+      youtube: { label: "YouTube", ps: "Start-Process 'https://www.youtube.com'" },
+    };
+
+    const match = APP_COMMANDS[key];
+    if (!match) {
+      throw new Error(
+        `Aplicativo "${appName}" não está na lista segura (disponíveis: Spotify, Chrome, Edge, VS Code, Discord, WhatsApp, Calculadora, Bloco de Notas, Explorador, Terminal e YouTube).`,
+      );
+    }
+
+    await runPowerShell(match.ps);
+    return { ok: true, app: match.label };
+  }
+
   public async lockScreen(): Promise<{ ok: true; action: "lock" }> {
     this.assertEnabled();
     await execFileAsync("rundll32.exe", ["user32.dll,LockWorkStation"], {
@@ -382,6 +421,11 @@ export class MockPcControlProvider implements PcControlProvider {
   ): Promise<{ ok: true; action: PcMediaAction }> {
     this.lastAction = `media:${action}`;
     return { ok: true, action };
+  }
+
+  public async openApp(appName: string): Promise<{ ok: true; app: string }> {
+    this.lastAction = `open_app:${appName}`;
+    return { ok: true, app: appName };
   }
 
   public async lockScreen(): Promise<{ ok: true; action: "lock" }> {

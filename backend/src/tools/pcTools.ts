@@ -14,12 +14,14 @@ const PcControlArgsSchema = z.object({
     "media_play_pause",
     "media_next",
     "media_previous",
+    "open_app",
     "lock",
     "sleep",
     "shutdown",
   ]),
   volumePercent: z.number().int().min(0).max(100).optional(),
   step: z.number().int().min(5).max(50).default(15),
+  appName: z.string().trim().min(1).max(60).optional(),
 });
 
 /**
@@ -33,7 +35,7 @@ export function createPcControlTool(
   return {
     name: "pc_control",
     description:
-      "Controla o computador/notebook Windows do Didi: ler/mudar/restaurar volume do Windows (use restore_volume quando ele pedir 'volta o volume como estava antes'), mutar/desmutar, pausar/retomar/avançar mídia geral (YouTube/vídeos), bloquear tela (lock), suspender (sleep) ou desligar (shutdown). Ações críticas (lock/sleep/shutdown) pedem confirmação automática.",
+      "Controla o computador/notebook Windows do Didi: ler/mudar/restaurar volume do Windows (use restore_volume quando ele pedir 'volta o volume como estava antes'), mutar/desmutar, pausar/retomar/avançar mídia geral (YouTube/vídeos), abrir aplicativos (Spotify, Chrome, Edge, VS Code, Discord, WhatsApp, Calculadora, Bloco de Notas, Explorador, Terminal, YouTube), bloquear tela (lock), suspender (sleep) ou desligar (shutdown). Ações críticas (lock/sleep/shutdown) pedem confirmação automática.",
     activity: "smart_home",
     jsonSchema: {
       type: "object",
@@ -52,6 +54,7 @@ export function createPcControlTool(
             "media_play_pause",
             "media_next",
             "media_previous",
+            "open_app",
             "lock",
             "sleep",
             "shutdown",
@@ -66,6 +69,11 @@ export function createPcControlTool(
           type: "integer",
           description:
             "Quanto subir ou baixar em 'volume_up'/'volume_down' (padrão: 15).",
+        },
+        appName: {
+          type: "string",
+          description:
+            "Nome do aplicativo para abrir quando action='open_app' (ex.: 'spotify', 'vscode', 'chrome', 'discord', 'whatsapp', 'calculadora', 'youtube').",
         },
       },
       required: ["action"],
@@ -109,6 +117,18 @@ export function createPcControlTool(
 
         case "media_previous":
           return JSON.stringify(await pc.mediaControl("previous"));
+
+        case "open_app": {
+          if (!pc.openApp) {
+            throw new Error(
+              "Abrir aplicativos não é suportado pelo conector de PC atual.",
+            );
+          }
+          if (!args.appName) {
+            throw new Error("Informe o nome do aplicativo em appName.");
+          }
+          return JSON.stringify(await pc.openApp(args.appName));
+        }
 
         case "lock":
           if (ctx.confirmation) {
