@@ -3,6 +3,7 @@ import type {
   AssistantMood,
   PersonaMode,
 } from "../protocol/messages.js";
+import type { ConfirmationManager } from "../tools/confirmationManager.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { DeviceLocation } from "../tools/types.js";
 import type { LLMRouter } from "./llmRouter.js";
@@ -41,8 +42,12 @@ export interface RespondRuntimeOptions {
   scheduleTimer?: (delayMs: number, label: string) => void;
   /** Volume atual da voz da Kiki (0-100). */
   currentVolumePercent?: number;
+  /** Volume anterior da voz da Kiki antes da última mudança. */
+  previousVolumePercent?: number;
   /** Callback para ajustar o volume da voz da Kiki no dispositivo. */
   setAssistantVolume?: (volumePercent: number) => void;
+  /** Gerenciador de confirmação de ações críticas da sessão. */
+  confirmation?: ConfirmationManager;
   /** Sinal de cancelamento do turno (ex.: usuário interrompeu ou mandou dormir). */
   signal?: AbortSignal;
 }
@@ -129,12 +134,18 @@ export class BrainService {
     }
 
     // 3. Monta o histórico completo (System Prompt + 10 últimas mensagens + fala atual)
-    const systemPrompt = buildSystemPrompt({
-      profile: this.profile,
-      currentMode: this.currentMode,
-      modeLocked: this.modeLocked,
-      timeZone: this.timeZone,
-    });
+    const pendingDesc = runtime.confirmation?.getPendingDescription();
+    const pendingSafetyNotice = pendingDesc
+      ? `\n\nAÇÃO CRÍTICA PENDENTE DE CONFIRMAÇÃO: "${pendingDesc}".\nSe o usuário concordar ("sim", "pode fazer", "confirmo", "vai"), chame OBRIGATORIAMENTE a ferramenta confirm_sensitive_action com approve=true (NÃO chame a ferramenta original novamente!). Se ele recusar ("não", "cancela"), chame confirm_sensitive_action com approve=false.`
+      : "";
+
+    const systemPrompt =
+      buildSystemPrompt({
+        profile: this.profile,
+        currentMode: this.currentMode,
+        modeLocked: this.modeLocked,
+        timeZone: this.timeZone,
+      }) + pendingSafetyNotice;
 
     const messages: ChatMessage[] = [
       { role: "system", content: systemPrompt },
@@ -226,7 +237,9 @@ export class BrainService {
                   timeZone: this.timeZone,
                   scheduleTimer: runtime.scheduleTimer,
                   currentVolumePercent: runtime.currentVolumePercent,
+                  previousVolumePercent: runtime.previousVolumePercent,
                   setAssistantVolume: runtime.setAssistantVolume,
+                  confirmation: runtime.confirmation,
                   signal: toolSignal,
                 })
               : JSON.stringify({ error: "Nenhuma ferramenta registrada." });

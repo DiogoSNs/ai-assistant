@@ -3,6 +3,8 @@ import type { UpgradeWebSocket } from "hono/ws";
 import { z } from "zod";
 import type { BrainService } from "./brain/brainService.js";
 import type { GoogleAuthManager } from "./integrations/googleAuth.js";
+import type { PcControlProvider } from "./integrations/pcControl.js";
+import type { SmartHomeProvider } from "./integrations/smartHome.js";
 import type { SpotifyAuthManager } from "./integrations/spotifyAuth.js";
 import {
   ClientMessageSchema,
@@ -40,6 +42,10 @@ export interface RegisterRoutesOptions {
   googleAuth?: GoogleAuthManager;
   /** Gerenciador opcional de OAuth 2.0 do Spotify Premium (Bloco 3C). */
   spotifyAuth?: SpotifyAuthManager;
+  /** Provedor opcional de Casa Inteligente (Home Assistant real ou Simulador). */
+  smartHome?: SmartHomeProvider;
+  /** Provedor opcional de controle local do computador Windows. */
+  pcControl?: PcControlProvider;
 }
 
 const TtsPreviewBodySchema = z.object({
@@ -82,6 +88,8 @@ export function registerRoutes(
     voiceTestHtml,
     googleAuth,
     spotifyAuth,
+    smartHome,
+    pcControl,
   }: RegisterRoutesOptions,
 ): Hono {
   // Endpoint simples de monitoramento e verificação de saúde do serviço
@@ -356,6 +364,78 @@ export function registerRoutes(
           <p><a href="${escapeHtml(voiceBackUrl)}" style="color:#8b7bff;">Voltar para o Voice Studio</a></p>
         </body></html>`,
         500,
+      );
+    }
+  });
+
+  // ==========================================================================
+  // Rotas de Estado e Painel Ao Vivo da Casa Inteligente & PC (Etapa 4)
+  // ==========================================================================
+
+  app.get("/api/smart-home/state", async (c) => {
+    const [homeState, pcState] = await Promise.all([
+      smartHome
+        ? smartHome.getSnapshot()
+        : Promise.resolve({
+            provider: "virtual-home" as const,
+            connected: false,
+            devices: [],
+            scenes: [],
+          }),
+      pcControl && pcControl.isAvailable()
+        ? pcControl.getAudioStatus().catch(() => ({
+            available: false,
+            platform: process.platform,
+          }))
+        : Promise.resolve({ available: false, platform: process.platform }),
+    ]);
+
+    return c.json(
+      { smartHome: homeState, pc: pcState },
+      200,
+      { "Cache-Control": "no-store" },
+    );
+  });
+
+  app.post("/api/smart-home/toggle", async (c) => {
+    if (!smartHome) {
+      return c.json({ error: "Casa Inteligente não habilitada." }, 503);
+    }
+    const raw = await c.req.json().catch(() => ({}));
+    const parsed = z.object({ deviceId: z.string().min(1) }).safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Informe deviceId válido." }, 400);
+    }
+    try {
+      const result = await smartHome.controlDevice({
+        deviceQuery: parsed.data.deviceId,
+        action: "toggle",
+      });
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Erro ao alternar dispositivo." },
+        502,
+      );
+    }
+  });
+
+  app.post("/api/smart-home/scene", async (c) => {
+    if (!smartHome) {
+      return c.json({ error: "Casa Inteligente não habilitada." }, 503);
+    }
+    const raw = await c.req.json().catch(() => ({}));
+    const parsed = z.object({ scene: z.string().min(1) }).safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Informe scene válida." }, 400);
+    }
+    try {
+      const result = await smartHome.activateScene(parsed.data.scene);
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Erro ao ativar cena." },
+        502,
       );
     }
   });

@@ -7,7 +7,9 @@ import { registerRoutes } from "./app.js";
 import { BrainService } from "./brain/brainService.js";
 import {
   createGoogleAuthFromEnv,
+  createPcControlFromEnv,
   createRouterFromEnv,
+  createSmartHomeFromEnv,
   createSpotifyAuthFromEnv,
   createToolsFromEnv,
   createVoiceProvidersFromEnv,
@@ -30,10 +32,14 @@ const { router, activeProviders } = createRouterFromEnv();
 const { stt, tts, defaultVoice } = createVoiceProvidersFromEnv();
 const googleAuth = createGoogleAuthFromEnv();
 const spotifyAuth = createSpotifyAuthFromEnv();
+const smartHome = createSmartHomeFromEnv();
+const pcControl = createPcControlFromEnv();
 const { tools, activeTools } = createToolsFromEnv(
   process.env,
   googleAuth,
   spotifyAuth,
+  smartHome,
+  pcControl,
 );
 
 const voiceHtmlPath = resolve(process.cwd(), "public", "voice.html");
@@ -57,6 +63,8 @@ registerRoutes(app, {
   voiceTestHtml: getVoiceTestHtml,
   googleAuth,
   spotifyAuth,
+  smartHome,
+  pcControl,
 });
 
 const server = serve(
@@ -73,7 +81,12 @@ const server = serve(
     console.log(`[brain] Painel de voz: http://localhost:${info.port}/voice`);
     console.log(`[brain] WebSocket disponível em ws://localhost:${info.port}/ws`);
     console.log(`[brain] Provedores de IA: ${activeProviders.join(" -> ")}`);
-    console.log(`[brain] Ferramentas ativas (3A+3B+3C): ${activeTools.join(", ")}`);
+    console.log(
+      `[brain] Ferramentas ativas (Etapa 3 + Etapa 4): ${activeTools.join(", ")}`,
+    );
+    console.log(
+      `[brain] Casa Inteligente: ${smartHome.mode === "home-assistant" ? `Home Assistant (${process.env.HA_URL})` : "Simulador Virtual (pronto para HA_URL + HA_TOKEN)"} | PC: ${pcControl.isAvailable() ? pcControl.name : "desligado"}`,
+    );
     console.log(
       `[brain] Google OAuth: ${googleAuth.isConfigured() ? (linked.length > 0 ? linked.join(", ") : "configurado (nenhuma conta conectada ainda)") : "aguardando CLIENT_ID/SECRET no .env"}`,
     );

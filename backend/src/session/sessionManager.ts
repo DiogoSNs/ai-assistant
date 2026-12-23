@@ -11,6 +11,7 @@ import {
   type PersonaMode,
   type ServerMessage,
 } from "../protocol/messages.js";
+import { ConfirmationManager } from "../tools/confirmationManager.js";
 import type { DeviceLocation } from "../tools/types.js";
 import {
   DEFAULT_KIKI_VOICE,
@@ -74,6 +75,7 @@ export class AssistantSession {
   public voice: string;
   public audioEnabled = false;
   public volumePercent = 100;
+  public previousVolumePercent?: number;
   public location?: DeviceLocation;
 
   private readonly config: SessionConfig;
@@ -85,6 +87,7 @@ export class AssistantSession {
   private followUpTimer: ReturnType<typeof setTimeout> | null = null;
   private standbyTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly scheduledTimers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly confirmation = new ConfirmationManager();
   private activeAbortController: AbortController | null = null;
   /** Identificador monotônico do turno ativo (evita corridas entre comandos/barge-in). */
   private activeTurnId = 0;
@@ -382,10 +385,15 @@ export class AssistantSession {
           this.scheduleProactiveTimer(delayMs, label);
         },
         currentVolumePercent: this.volumePercent,
+        previousVolumePercent: this.previousVolumePercent,
         setAssistantVolume: (volumePercent) => {
+          if (volumePercent !== this.volumePercent) {
+            this.previousVolumePercent = this.volumePercent;
+          }
           this.volumePercent = volumePercent;
           this.emit({ type: "set_volume", volumePercent });
         },
+        confirmation: this.confirmation,
       });
       if (this.isTurnStale(turnId) || controller.signal.aborted) return;
 
@@ -548,6 +556,7 @@ export class AssistantSession {
     this.activeTurnId += 1;
     this.clearTimers();
     this.cancelActiveWork();
+    this.confirmation.clear();
     this.pendingSleepAfterPlayback = false;
     // Ao dormir, solta a trava de personalidade mas mantém as 10 últimas mensagens
     this.brain.onSleep();
@@ -644,6 +653,7 @@ export class AssistantSession {
     this.disposed = true;
     this.cancelActiveWork();
     this.clearTimers();
+    this.confirmation.clear();
     for (const t of this.scheduledTimers) {
       clearTimeout(t);
     }

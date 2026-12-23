@@ -549,6 +549,25 @@
           </p>
           <p id="lbl-spotify-player" class="hint" style="margin-top:6px;color:var(--blue);"></p>
         </section>
+
+        <!-- Casa Inteligente & Controle do PC (Etapa 4) -->
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">Casa Inteligente & PC (Etapa 4)</h2>
+            <span id="lbl-smarthome-mode" class="card-sub">verificando...</span>
+          </div>
+          <div id="smarthome-devices" style="display:grid;gap:8px;margin-bottom:10px;"></div>
+          <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:8px;">
+            <button type="button" class="scene-btn" data-scene="foco" style="padding:7px 4px;font-size:12px;">Foco</button>
+            <button type="button" class="scene-btn" data-scene="dormir" style="padding:7px 4px;font-size:12px;">Dormir</button>
+            <button type="button" class="scene-btn" data-scene="cinema" style="padding:7px 4px;font-size:12px;">Cinema</button>
+            <button type="button" class="scene-btn" data-scene="cheguei" style="padding:7px 4px;font-size:12px;">Cheguei</button>
+            <button type="button" class="scene-btn" data-scene="festa" style="padding:7px 4px;font-size:12px;">Festa</button>
+          </div>
+          <p id="lbl-pc-status" class="hint" style="margin-top:4px;">
+            Volume Windows: verificando...
+          </p>
+        </section>
       </div>
 
       <!-- Coluna Direita: Conversa + Log Técnico -->
@@ -618,6 +637,9 @@
     const lblSpotifyInfo = $("lbl-spotify-info");
     const lblSpotifyPlayer = $("lbl-spotify-player");
     const btnSpotifyConnect = $("btn-spotify-connect");
+    const lblSmartHomeMode = $("lbl-smarthome-mode");
+    const smartHomeDevicesEl = $("smarthome-devices");
+    const lblPcStatus = $("lbl-pc-status");
 
     const voiceSelect = $("voice-select");
     const previewMode = $("preview-mode");
@@ -1281,6 +1303,9 @@
             lastAssistantText = msg.text;
             addLog(`Kiki (${msg.mood}/${msg.mode || "playful"}): ${msg.text}`, "log-kiki");
             addChatMessage("kiki", msg.text, `${msg.mood} • ${msg.mode || "playful"}`);
+            if (msg.activity === "smart_home") {
+              refreshSmartHomeState();
+            }
             break;
 
           case "assistant_audio":
@@ -1662,9 +1687,149 @@
       }
     });
 
+    // =========================================================================
+    // Painel Ao Vivo da Casa Inteligente & PC (Etapa 4)
+    // =========================================================================
+
+    async function refreshSmartHomeState() {
+      try {
+        const res = await fetch("/api/smart-home/state");
+        if (!res.ok) return;
+        const data = await res.json();
+        const sh = data.smartHome;
+        const pc = data.pc;
+
+        lblSmartHomeMode.textContent =
+          sh.provider === "home-assistant"
+            ? sh.connected
+              ? "Home Assistant (Real)"
+              : "Home Assistant (offline)"
+            : "Simulador Virtual";
+        lblSmartHomeMode.style.color =
+          sh.provider === "home-assistant" && sh.connected ? "#86efac" : "";
+
+        smartHomeDevicesEl.innerHTML = "";
+        if (sh.error) {
+          const errDiv = document.createElement("div");
+          errDiv.className = "hint";
+          errDiv.style.color = "var(--amber)";
+          errDiv.textContent = `Aviso HA: ${sh.error}`;
+          smartHomeDevicesEl.appendChild(errDiv);
+        } else if (!sh.devices || sh.devices.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "hint";
+          empty.textContent = "Nenhum dispositivo encontrado ainda.";
+          smartHomeDevicesEl.appendChild(empty);
+        } else {
+          for (const dev of sh.devices) {
+            const row = document.createElement("button");
+            row.type = "button";
+            row.style.display = "flex";
+            row.style.alignItems = "center";
+            row.style.justifyContent = "space-between";
+            row.style.padding = "8px 10px";
+            row.style.fontSize = "12px";
+            row.style.textAlign = "left";
+            row.style.background = dev.isOn ? "rgba(124,92,255,0.12)" : "rgba(255,255,255,0.02)";
+            row.style.borderColor = dev.isOn ? "rgba(124,92,255,0.4)" : "var(--border)";
+
+            const left = document.createElement("span");
+            left.style.display = "flex";
+            left.style.alignItems = "center";
+            left.style.gap = "8px";
+
+            const dot = document.createElement("span");
+            dot.style.width = "10px";
+            dot.style.height = "10px";
+            dot.style.borderRadius = "50%";
+            dot.style.display = "inline-block";
+            if (dev.isOn) {
+              const rgb = dev.rgbColor ? `rgb(${dev.rgbColor.join(",")})` : "#4ade80";
+              dot.style.background = rgb;
+              dot.style.boxShadow = `0 0 8px ${rgb}`;
+            } else {
+              dot.style.background = "#475569";
+            }
+
+            const title = document.createElement("span");
+            title.textContent = dev.name;
+
+            left.appendChild(dot);
+            left.appendChild(title);
+
+            const status = document.createElement("span");
+            status.style.color =
+              dev.available === false
+                ? "var(--amber)"
+                : dev.isOn
+                  ? "#e2e8f0"
+                  : "var(--muted)";
+            status.style.fontSize = "11px";
+            if (dev.available === false) {
+              status.textContent = "offline (interruptor/Wi-Fi)";
+            } else if (!dev.isOn) {
+              status.textContent = "desligado";
+            } else if (dev.kind === "light") {
+              const br = dev.brightnessPct !== undefined ? `${dev.brightnessPct}%` : "ligada";
+              status.textContent = dev.colorName ? `${br} • ${dev.colorName}` : br;
+            } else if (dev.kind === "climate" && dev.temperatureC !== undefined) {
+              status.textContent = `${dev.temperatureC}°C`;
+            } else {
+              status.textContent = "ligado";
+            }
+
+            row.appendChild(left);
+            row.appendChild(status);
+            row.addEventListener("click", async () => {
+              row.disabled = true;
+              try {
+                await fetch("/api/smart-home/toggle", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ deviceId: dev.id }),
+                });
+              } finally {
+                await refreshSmartHomeState();
+              }
+            });
+            smartHomeDevicesEl.appendChild(row);
+          }
+        }
+
+        if (pc && pc.available) {
+          lblPcStatus.textContent = pc.muted
+            ? `PC Windows: mutado (${pc.volumePercent ?? 0}%)`
+            : `PC Windows: volume ${pc.volumePercent ?? "?"}%`;
+        } else {
+          lblPcStatus.textContent = "PC Windows: controle local indisponível";
+        }
+      } catch {
+        lblSmartHomeMode.textContent = "erro ao checar";
+      }
+    }
+
+    document.querySelectorAll(".scene-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const scene = btn.getAttribute("data-scene");
+        btn.disabled = true;
+        try {
+          await fetch("/api/smart-home/scene", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ scene }),
+          });
+          addLog(`Cena "${scene}" ativada pelo painel.`, "log-ok");
+        } finally {
+          btn.disabled = false;
+          await refreshSmartHomeState();
+        }
+      });
+    });
+
     connectWs();
     refreshGoogleStatus();
     refreshSpotifyStatus();
+    refreshSmartHomeState();
   </script>
 </body>
 </html>

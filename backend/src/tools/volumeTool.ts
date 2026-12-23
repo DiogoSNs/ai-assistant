@@ -4,12 +4,12 @@ import type { ToolDefinition } from "./types.js";
 const VolumeArgsSchema = z
   .object({
     volumePercent: z.number().int().min(0).max(100).optional(),
-    action: z.enum(["set", "up", "down", "mute", "max"]).optional(),
+    action: z.enum(["set", "up", "down", "mute", "max", "restore"]).optional(),
     step: z.number().int().min(5).max(50).default(20),
   })
   .refine(
     (data) => data.volumePercent !== undefined || data.action !== undefined,
-    { message: "Informe volumePercent (0-100) ou action ('up', 'down', 'mute', 'max')." },
+    { message: "Informe volumePercent (0-100) ou action ('up', 'down', 'mute', 'max', 'restore')." },
   );
 
 /**
@@ -22,7 +22,7 @@ export const assistantVolumeTool: ToolDefinition<
 > = {
   name: "set_assistant_volume",
   description:
-    "Ajusta o volume da PRÓPRIA VOZ da Kiki (não do Spotify). Use quando o Didi pedir 'fala mais baixo', 'aumenta seu volume', 'coloca seu volume em 50%' ou 'fica no mudo'.",
+    "Ajusta o volume da PRÓPRIA VOZ da Kiki (não do Spotify nem do Windows). Use quando o Didi pedir 'fala mais baixo', 'aumenta seu volume', 'coloca seu volume em 50%', 'volta seu volume como estava' (action='restore') ou 'fica no mudo'.",
   jsonSchema: {
     type: "object",
     properties: {
@@ -34,8 +34,8 @@ export const assistantVolumeTool: ToolDefinition<
       action: {
         type: "string",
         description:
-          "Ajuste relativo quando o usuário não falar um número exato: 'up' (+20%), 'down' (-20%), 'mute' (0%) ou 'max' (100%).",
-        enum: ["set", "up", "down", "mute", "max"],
+          "Ajuste relativo quando o usuário não falar número exato: 'up' (+20%), 'down' (-20%), 'mute' (0%), 'max' (100%) ou 'restore' (volta volume anterior).",
+        enum: ["set", "up", "down", "mute", "max", "restore"],
       },
       step: {
         type: "integer",
@@ -56,7 +56,14 @@ export const assistantVolumeTool: ToolDefinition<
     const current = ctx.currentVolumePercent ?? 100;
     let next = current;
 
-    if (args.volumePercent !== undefined) {
+    if (args.action === "restore") {
+      if (ctx.previousVolumePercent === undefined) {
+        throw new Error(
+          "Ainda não mudei o volume da minha voz antes para voltar ao anterior.",
+        );
+      }
+      next = ctx.previousVolumePercent;
+    } else if (args.volumePercent !== undefined) {
       next = args.volumePercent;
     } else if (args.action === "up") {
       next = Math.min(100, current + args.step);

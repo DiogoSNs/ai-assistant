@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { AssistantActivity } from "../protocol/messages.js";
+import type { ConfirmationManager } from "./confirmationManager.js";
 
 // ============================================================================
 // Tipos do Motor de Ferramentas (Tool Calling / base pronta para MCP)
@@ -24,8 +25,12 @@ export interface ToolExecutionContext {
   scheduleTimer?: (delayMs: number, label: string) => void;
   /** Volume atual da voz da Kiki na sessão (0 a 100). */
   currentVolumePercent?: number;
+  /** Volume anterior da voz da Kiki antes da última mudança (para "volta como estava"). */
+  previousVolumePercent?: number;
   /** Ajusta o volume da voz da Kiki no dispositivo conectado (0 a 100). */
   setAssistantVolume?: (volumePercent: number) => void;
+  /** Gerenciador de confirmação de segurança para ações críticas da sessão. */
+  confirmation?: ConfirmationManager;
   /** AbortSignal de timeout/cancelamento. */
   signal: AbortSignal;
 }

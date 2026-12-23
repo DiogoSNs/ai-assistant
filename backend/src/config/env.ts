@@ -11,13 +11,26 @@ import { GroqProvider } from "../brain/providers/groqProvider.js";
 import { MockLLMProvider } from "../brain/providers/mockProvider.js";
 import type { LLMProvider } from "../brain/types.js";
 import { GoogleAuthManager } from "../integrations/googleAuth.js";
+import {
+  WindowsPcControlProvider,
+  type PcControlProvider,
+} from "../integrations/pcControl.js";
+import {
+  FileVirtualHomeStore,
+  HomeAssistantProvider,
+  VirtualHomeProvider,
+  WebhookBridgeSmartHomeProvider,
+  type SmartHomeProvider,
+} from "../integrations/smartHome.js";
 import { SpotifyAuthManager } from "../integrations/spotifyAuth.js";
 import { dateTimeTool } from "../tools/dateTimeTool.js";
 import { createGoogleCalendarTools } from "../tools/google/calendarTools.js";
 import { createGmailReadTool } from "../tools/google/gmailTools.js";
 import { createGoogleTasksTools } from "../tools/google/tasksTools.js";
 import { createLongTermMemoryTools } from "../tools/memoryTools.js";
+import { createPcControlTool } from "../tools/pcTools.js";
 import { ToolRegistry } from "../tools/registry.js";
+import { createSmartHomeTools } from "../tools/smartHomeTools.js";
 import { createSpotifyTools } from "../tools/spotify/spotifyTools.js";
 import { timerTool } from "../tools/timerTool.js";
 import { assistantVolumeTool } from "../tools/volumeTool.js";
@@ -191,16 +204,45 @@ export function createSpotifyAuthFromEnv(
   });
 }
 
+/** Cria o provedor de Casa Inteligente: Home Assistant real se configurado, ou Simulador Virtual (com ponte webhook opcional pro Android antigo). */
+export function createSmartHomeFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): SmartHomeProvider {
+  const haUrl = env.HA_URL?.trim();
+  const haToken = env.HA_TOKEN?.trim();
+  const base: SmartHomeProvider =
+    haUrl && haToken
+      ? new HomeAssistantProvider({ baseUrl: haUrl, token: haToken })
+      : new VirtualHomeProvider(new FileVirtualHomeStore());
+
+  const bridgeWebhook = env.ANDROID_BRIDGE_WEBHOOK_URL?.trim();
+  return bridgeWebhook
+    ? new WebhookBridgeSmartHomeProvider(base, { webhookUrl: bridgeWebhook })
+    : base;
+}
+
+/** Cria o provedor de controle local do PC Windows (opt-in por padrão no Windows). */
+export function createPcControlFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): PcControlProvider {
+  const enabled =
+    (env.ENABLE_WINDOWS_PC_CONTROL ?? "true").trim().toLowerCase() !== "false";
+  return new WindowsPcControlProvider(enabled);
+}
+
 /**
- * Monta o catálogo de ferramentas da Kiki (Etapa 3A + 3B + 3C).
- * - 3A: Data/Hora, Clima (Open-Meteo), Busca Web (Tavily -> Gemini) e Timer
+ * Monta o catálogo de ferramentas da Kiki (Etapa 3 + Etapa 4 Casa Inteligente & PC).
+ * - 3A: Data/Hora, Clima (Open-Meteo), Busca Web (Tavily -> Gemini), Timer e Volume da Kiki
  * - 3B: Google Agenda (ler/criar), Gmail (somente leitura) e Google Tasks (ler/criar)
  * - 3C: Spotify Premium (4 ferramentas completas) + Memória Longa (3 ferramentas)
+ * - 4: Casa Inteligente (Home Assistant / Simulador + Cenas + Confirmação) + Controle Windows
  */
 export function createToolsFromEnv(
   env: NodeJS.ProcessEnv = process.env,
   googleAuth?: GoogleAuthManager,
   spotifyAuth?: SpotifyAuthManager,
+  smartHome?: SmartHomeProvider,
+  pcControl?: PcControlProvider,
 ): {
   tools: ToolRegistry;
   activeTools: string[];
@@ -238,6 +280,16 @@ export function createToolsFromEnv(
     for (const spTool of createSpotifyTools(spotifyAuth)) {
       tools.register(spTool);
     }
+  }
+
+  if (smartHome) {
+    for (const shTool of createSmartHomeTools(smartHome)) {
+      tools.register(shTool);
+    }
+  }
+
+  if (pcControl) {
+    tools.register(createPcControlTool(pcControl));
   }
 
   return {
