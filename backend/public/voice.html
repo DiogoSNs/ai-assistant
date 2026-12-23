@@ -683,7 +683,7 @@
 
     /** Palavras-chave para interromper a Kiki por voz enquanto ela fala (barge-in). */
     const INTERRUPT_WORD_REGEX =
-      /\b(?:pode\s+parar|kiki\s+para|para\s+kiki|sil[eê]ncio|chega|t[aá]\s+bom|beleza\s+entendi|ok\s+entendi|j[aá]\s+entendi|entendi)\b/i;
+      /\b(?:pode\s+parar|kiki\s+para|para\s+kiki|sil[eê]ncio|chega|t[aá]\s+bom|beleza|entendi)\b/i;
 
     const $ = (id) => document.getElementById(id);
     const pillState = $("pill-state");
@@ -1261,7 +1261,7 @@
 
     /**
      * Escuta leve durante `speaking` apenas por palavras-chave de interrupção
-     * ("pode parar", "tá bom", "chega", "silêncio", "já entendi").
+     * ("pode parar", "tá bom", "chega", "silêncio", "beleza", "entendi").
      * Inclui proteção contra auto-eco caso a própria frase da Kiki contenha a palavra.
      */
     function startSpeakingInterruptListener() {

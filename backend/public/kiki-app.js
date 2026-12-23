@@ -16,7 +16,7 @@
   const WAKE_WORD_REGEX =
     /\b(?:kiki|quiqui|quique|kike|kick|ki\s*ki|que\s+que|qui\s+que|que\s+qui)\b/i;
   const INTERRUPT_WORD_REGEX =
-    /\b(?:pode\s+parar|kiki\s+para|para\s+kiki|sil[eê]ncio|chega|t[aá]\s+bom|beleza\s+entendi|ok\s+entendi|j[aá]\s+entendi|entendi)\b/i;
+    /\b(?:pode\s+parar|kiki\s+para|para\s+kiki|sil[eê]ncio|chega|t[aá]\s+bom|beleza|entendi)\b/i;
 
   const $ = (id) => document.getElementById(id);
   const desktopApi = window.kikiDesktop && window.kikiDesktop.isDesktop ? window.kikiDesktop : null;

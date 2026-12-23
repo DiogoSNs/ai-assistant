@@ -30,7 +30,7 @@ Com o Cérebro da Kiki rodando 24/7 no Cloudflare Workers (`https://kiki.diogosn
 
 4. **Wake-Word Offline ("Kiki") + Palavras de Parada no Desktop:**
    - Como o Electron não possui acesso à API proprietária `webkitSpeechRecognition` do Google Chrome, o app desktop expõe uma ponte `window.kikiDesktop` (via `preload.js` com `contextIsolation: true`) para:
-     - Disparo por **motor offline local de palavras-chave (KWS)** — sem custo de API, escutando `"kiki"` em standby e `"pode parar" / "para kiki" / "tá bom" / "chega" / "silêncio" / "já entendi"` durante a fala.
+     - Disparo por **motor offline local de palavras-chave (KWS)** — sem custo de API, escutando `"kiki"` em standby e `"pode parar" / "para kiki" / "tá bom" / "chega" / "silêncio" / "beleza" / "entendi"` durante a fala.
      - Disparo instantâneo por **atalho global `Alt + K`** como alternativa silenciosa/imediata.
    - O modelo de voz é servido em `127.0.0.1` sempre nas mesmas portas (`47653` a `47656`). O navegador guarda uma cópia do modelo por endereço, então uma porta sorteada a cada abertura acumulava dezenas de MB por vez.
    - A versão web no Chrome/Edge continua intacta com `webkitSpeechRecognition` e player Spotify embutido `"Kiki (Mesa)"`.
