@@ -29,6 +29,15 @@ import { FileReminderStore, ReminderService } from "./session/reminders.js";
 loadLocalEnv();
 
 const PORT = Number(process.env.PORT ?? 3001);
+// Só este computador por padrão. Para abrir na rede de casa: HOST=0.0.0.0 + KIKI_ACCESS_PIN
+const HOST = process.env.HOST?.trim() || "127.0.0.1";
+const accessPin = process.env.KIKI_ACCESS_PIN?.trim() || undefined;
+if (!["127.0.0.1", "localhost", "::1"].includes(HOST) && !accessPin) {
+  console.error(
+    "[brain] HOST abre a Kiki para a rede, mas falta KIKI_ACCESS_PIN no .env. Defina um PIN e rode de novo.",
+  );
+  process.exit(1);
+}
 const profile = loadUserProfile();
 const { router, activeProviders } = createRouterFromEnv();
 const { stt, tts, defaultVoice } = createVoiceProvidersFromEnv();
@@ -60,6 +69,7 @@ const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 
 registerRoutes(app, {
   upgradeWebSocket,
+  accessPin,
   createBrain: () => new BrainService({ router, profile, tools }),
   stt,
   tts,
@@ -78,6 +88,7 @@ const server = serve(
   {
     fetch: app.fetch,
     port: PORT,
+    hostname: HOST,
   },
   (info) => {
     const linked = googleAuth
