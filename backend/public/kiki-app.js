@@ -1609,7 +1609,8 @@
   function connectWs() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     let opened = false;
-    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    const socket = new WebSocket(`${proto}//${location.host}/ws`);
+    ws = socket;
 
     ws.onopen = () => {
       opened = true;
@@ -1638,6 +1639,7 @@
     };
 
     ws.onmessage = (event) => {
+      if (ws !== socket) return;
       wsLastMessageAt = Date.now();
       let msg;
       try {
@@ -1843,6 +1845,7 @@
     };
 
     ws.onclose = () => {
+      if (ws !== socket) return; // já existe uma conexão mais nova
       clearInterval(wsPingTimer);
       wsPingTimer = null;
       setCloudConnectedUi(false);
