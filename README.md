@@ -32,12 +32,14 @@
 ### Deploy na Nuvem 24/7 (Cloudflare Workers — Etapa 6A)
 - **Worker único + SQLite Durable Object (`KikiBrainDO`):** todo o cérebro, WebSocket (`/ws`), Static Assets (`/` e `/voice`), tokens OAuth, cota de TTS, notas de memória e GIFs privados opcionais rodam 24/7 na borda da Cloudflare no plano gratuito.
 - **Proteção por PIN (`KIKI_ACCESS_PIN`):** tela OLED de desbloqueio com comparação em tempo constante (Web Crypto SHA-256) e cookie `HttpOnly; SameSite=Lax; Secure` de 90 dias.
+- **PIN obrigatório:** sem o segredo `KIKI_ACCESS_PIN`, a versão publicada responde 503 e não abre para ninguém. Confira com `npx wrangler secret list` e configure com `npx wrangler secret put KIKI_ACCESS_PIN`. Cinco PINs errados bloqueiam novas tentativas por 15 minutos.
 - **Comandos úteis:**
 ```bash
 cd backend
 npm run cf:types   # regenera worker-configuration.d.ts
 npm run cf:deploy  # publica no Cloudflare Workers
 ```
+- **Copiar os dados deste computador para a nuvem:** `scripts/sync-cloud.mjs` envia só o que ainda não existe lá. Com `--forcar`, os dados do computador substituem os da nuvem.
 
 ---
 
@@ -56,12 +58,30 @@ npm run dev
 - **Corpo Virtual (principal):** `http://localhost:3001/`
 - **Estúdio Técnico / OAuth:** `http://localhost:3001/voice`
 
+O servidor local atende só este computador. Para abrir na rede de casa, defina `HOST=0.0.0.0` e um `KIKI_ACCESS_PIN` no `.env` (sem o PIN ele se recusa a iniciar).
+
 ### Testes e Verificação de Tipos
 ```bash
 cd backend
 npm run typecheck
 npm test
 ```
+
+---
+
+## App de Mesa no Windows (`desktop/`)
+
+Janela redonda flutuante que usa a Kiki da nuvem, escuta a palavra "Kiki" sem internet e controla o PC.
+
+```bash
+cd desktop
+npm install
+npm run setup:model  # baixa o modelo offline da palavra "Kiki"
+npm start            # abre a Kiki
+npm run shortcut     # cria o atalho
+```
+
+`Alt + K` chama ou interrompe a Kiki de qualquer programa. Para testar com o servidor local, defina `KIKI_URL=http://localhost:3001`.
 
 ---
 
@@ -102,9 +122,10 @@ O motor vetorial 60 FPS da Kiki foi escrito do zero em Canvas 2D, com inspiraç�
 
 - [Contrato de Comunicação WebSocket (v1)](docs/protocol.md)
 - [ADR #001 — Fundação, Stack e Contrato](docs/adrs/001-fundacao.md)
-- [ADR #002 — Cérebro Conversacional e Personalidade Adaptativa](docs/adrs/002-cerebro-personalidade.md)
+- [ADR #002 — Cérebro Conversacional e Personalidade Adaptativa](docs/adrs/002-cerebro-llm.md)
 - [ADR #003 — Pipeline de Voz (STT + TTS)](docs/adrs/003-pipeline-voz.md)
 - [ADR #004 — Motor de Ferramentas e Integrações](docs/adrs/004-ferramentas.md)
 - [ADR #005 — Casa Inteligente e Controle do PC](docs/adrs/005-casa-inteligente.md)
 - [ADR #006 — O Corpo Virtual da Kiki (Motor Vetorial 60 FPS + PWA)](docs/adrs/006-corpo-virtual.md)
 - [ADR #007 — Nuvem 24/7 no Cloudflare Workers + SQLite Durable Object](docs/adrs/007-nuvem-cloudflare.md)
+- [ADR #008 — App Desktop Redondo no Windows (Electron)](docs/adrs/008-app-desktop-windows.md)

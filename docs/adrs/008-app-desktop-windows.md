@@ -16,8 +16,8 @@ Com o Cérebro da Kiki rodando 24/7 no Cloudflare Workers (`https://kiki.diogosn
 2. **Interface Carregada Direto da Nuvem (`https://kiki.diogosns.workers.dev`):**
    - O Electron abre diretamente a URL da Kiki na nuvem (configurável via `KIKI_URL` para testes locais), garantindo atualizações automáticas da interface sem recompilar o app.
    - **Modo Compacto Redondo vs Expandido:**
-     - Em uso normal, a janela é um círculo compacto (`280×280`, redimensionável e arrastável pela borda/topo) mostrando apenas o rosto OLED + GIFs.
-     - Ao abrir o menu lateral (ou pelo ícone da bandeja), a janela expande automaticamente para `720×580` (com painel completo de Conversa, Aparência e Conexões) e volta ao círculo compacto ao fechar o menu.
+     - Em uso normal, a janela é um círculo compacto (janela de `304×320`, arrastável) mostrando apenas o rosto OLED + GIFs.
+     - Ao abrir o menu lateral (ou pelo ícone da bandeja), a janela expande automaticamente para `780×580` (com painel completo de Conversa, Aparência e Conexões) e volta ao círculo compacto ao fechar o menu.
    - **System Tray + Atalho Global (`Alt + K`) + Iniciar com o Windows:**
      - Ícone na bandeja com menu rápido (*Mostrar/Esconder*, *Sempre por cima*, *Expandir/Compactar*, *Chamar Kiki (Alt+K)*, *Iniciar com o Windows*, *Sair*).
      - `Alt + K` ativa ou interrompe a Kiki instantaneamente de qualquer aplicativo ou jogo.
@@ -32,6 +32,7 @@ Com o Cérebro da Kiki rodando 24/7 no Cloudflare Workers (`https://kiki.diogosn
    - Como o Electron não possui acesso à API proprietária `webkitSpeechRecognition` do Google Chrome, o app desktop expõe uma ponte `window.kikiDesktop` (via `preload.js` com `contextIsolation: true`) para:
      - Disparo por **motor offline local de palavras-chave (KWS)** — sem custo de API, escutando `"kiki"` em standby e `"pode parar" / "para kiki" / "tá bom" / "chega" / "silêncio" / "já entendi"` durante a fala.
      - Disparo instantâneo por **atalho global `Alt + K`** como alternativa silenciosa/imediata.
+   - O modelo de voz é servido em `127.0.0.1` sempre nas mesmas portas (`47653` a `47656`). O navegador guarda uma cópia do modelo por endereço, então uma porta sorteada a cada abertura acumulava dezenas de MB por vez.
    - A versão web no Chrome/Edge continua intacta com `webkitSpeechRecognition` e player Spotify embutido `"Kiki (Mesa)"`.
 
 ## Consequências
