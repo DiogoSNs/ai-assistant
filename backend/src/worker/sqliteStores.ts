@@ -73,6 +73,10 @@ export class SqliteKvStore {
     }
   }
 
+  public has(key: string): boolean {
+    return this.getJson<unknown>(key) !== null;
+  }
+
   public setJson(key: string, value: unknown): void {
     this.sql.exec(
       "INSERT OR REPLACE INTO kv_store (key, value) VALUES (?, ?)",

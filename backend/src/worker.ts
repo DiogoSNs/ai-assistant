@@ -308,6 +308,8 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       const gifs = this.mochiGifs.getCatalog();
       return c.json({
         ok: true,
+        storedKeys: [...ALLOWED_SYNC_KEYS].filter((key) => this.kv.has(key)),
+        mochiGifNames: gifs.allFiles,
         profileNickname: profile.nickname,
         googleAccounts: googleAuth.listConnectedAccounts().length,
         spotifyConnected: spotifyAuth.getStatus().connected,
@@ -332,9 +334,9 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       return c.json({ ok: true, key });
     });
 
-    app.delete("/api/admin/mochi-gifs", (c) => {
-      this.mochiGifs.clearGifs();
-      return c.json({ ok: true });
+    app.delete("/api/admin/mochi-gifs/:filename", (c) => {
+      const deleted = this.mochiGifs.deleteGif(c.req.param("filename"));
+      return c.json({ ok: deleted }, deleted ? 200 : 400);
     });
 
     app.put("/api/admin/mochi-gifs/:filename", async (c) => {
