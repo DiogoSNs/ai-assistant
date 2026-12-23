@@ -716,7 +716,7 @@ app.whenReady().then(() => {
 
   // Ícone na bandeja ao lado do relógio
   tray = new Tray(loadKikiIcon(32));
-  tray.setToolTip("Kiki — Assistente de Mesa");
+  tray.setToolTip("Kiki");
   tray.on("click", () => {
     if (!mainWindow) return;
     if (mainWindow.isVisible()) mainWindow.focus();

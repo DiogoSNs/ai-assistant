@@ -34,7 +34,7 @@ foreach ($dir in $targets) {
   $sc.TargetPath = '${electronExe.replace(/'/g, "''")}'
   $sc.Arguments = '"${desktopDir.replace(/'/g, "''")}"'
   $sc.WorkingDirectory = '${desktopDir.replace(/'/g, "''")}'
-  $sc.Description = 'Kiki — Assistente de Mesa'
+  $sc.Description = 'Kiki'
   $sc.WindowStyle = 7
   ${iconLine}
   $sc.Save()
