@@ -1,4 +1,5 @@
 import { timingSafeEqual as nodeTimingSafeEqual } from "node:crypto";
+import type { PinGuard } from "./pinRateLimiter.js";
 
 // ============================================================================
 // Autenticação por PIN (Web Crypto timing-safe + Cookie HMAC-SHA256 HttpOnly)
@@ -62,7 +63,12 @@ export function getCookieValue(
     if (eq === -1) continue;
     const k = part.slice(0, eq).trim();
     if (k === name) {
-      return decodeURIComponent(part.slice(eq + 1).trim());
+      const raw = part.slice(eq + 1).trim();
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
     }
   }
   return null;
@@ -91,6 +97,82 @@ export async function isRequestAuthorized(
   return constantTimeStringEqual(cookieToken, expectedToken);
 }
 
+export type PinCheck = { ok: true } | { ok: false; retryAfter: number };
+
+/** Confere um PIN digitado respeitando o limite de tentativas. */
+export async function verifyPinAttempt(
+  provided: string,
+  expectedPin: string,
+  guard: PinGuard,
+  client: string,
+): Promise<PinCheck> {
+  const retryAfter = await guard.retryAfter(client);
+  if (retryAfter > 0) return { ok: false, retryAfter };
+  if (provided && (await constantTimeStringEqual(provided, expectedPin))) {
+    await guard.recordSuccess(client);
+    return { ok: true };
+  }
+  if (provided) await guard.recordFailure(client, provided);
+  return { ok: false, retryAfter: await guard.retryAfter(client) };
+}
+
+/**
+ * Autoriza uma requisição contando palpites errados. O cookie deriva do PIN, então
+ * cookies forjados também são palpites e entram no mesmo limite. Um cookie válido
+ * sempre passa, mesmo com o endereço bloqueado.
+ */
+export async function authorizeRequest(
+  request: Request,
+  expectedPin: string,
+  guard: PinGuard,
+  client: string,
+): Promise<PinCheck> {
+  const headerPin = request.headers.get("x-kiki-pin")?.trim();
+  if (headerPin) {
+    return verifyPinAttempt(headerPin, expectedPin, guard, client);
+  }
+  if (await isRequestAuthorized(request, expectedPin)) return { ok: true };
+
+  const cookie = getCookieValue(
+    request.headers.get("cookie"),
+    KIKI_SESSION_COOKIE,
+  );
+  if (cookie) await guard.recordFailure(client, cookie);
+  return { ok: false, retryAfter: await guard.retryAfter(client) };
+}
+
+/** Resposta JSON padrão para PIN ausente/errado (401) ou excesso de tentativas (429). */
+export function pinRejectedResponse(retryAfter: number): Response {
+  if (retryAfter > 0) {
+    const minutes = Math.ceil(retryAfter / 60);
+    return Response.json(
+      {
+        ok: false,
+        error: `Muitas tentativas. Espere ${minutes} min e tente de novo.`,
+      },
+      { status: 429, headers: { "Retry-After": String(retryAfter) } },
+    );
+  }
+  return Response.json(
+    { ok: false, error: "PIN incorreto ou ausente." },
+    { status: 401 },
+  );
+}
+
+/**
+ * Detecta chamada vinda de outro site aberto no navegador. Apps nativos e scripts
+ * não enviam `Origin` e continuam funcionando.
+ */
+export function isForeignOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  try {
+    return new URL(origin).host !== new URL(request.url).host;
+  } catch {
+    return true;
+  }
+}
+
 /** Monta o header Set-Cookie seguro (`HttpOnly`, `SameSite=Lax`, `Secure` em HTTPS). */
 export async function buildSessionSetCookieHeader(
   pin: string,
@@ -117,7 +199,7 @@ export function renderPinUnlockHtml(nextPath: string = "/"): string {
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#000000" />
   <title>Kiki</title>
   <link rel="manifest" href="/manifest.json" />
@@ -167,9 +249,9 @@ export function renderPinUnlockHtml(nextPath: string = "/"): string {
     <div class="eyes"><div class="eye"></div><div class="eye"></div></div>
     <div class="title">Digite o PIN para acordar a Kiki</div>
     <form id="pin-form">
-      <input id="pin-input" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••••" autofocus required />
+      <input id="pin-input" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••••" aria-label="PIN de acesso" autofocus required />
       <button type="submit">Desbloquear</button>
-      <div id="pin-err" class="err"></div>
+      <div id="pin-err" class="err" role="alert"></div>
     </form>
   </div>
   <script>
@@ -192,7 +274,10 @@ export function renderPinUnlockHtml(nextPath: string = "/"): string {
           location.replace(${JSON.stringify(safeNext)});
           return;
         }
-        err.textContent = "PIN incorreto. Tente novamente.";
+        const body = await res.json().catch(() => ({}));
+        err.textContent = res.status === 429 && body.error
+          ? body.error
+          : "PIN incorreto. Tente novamente.";
         input.value = "";
         input.focus();
       } catch {

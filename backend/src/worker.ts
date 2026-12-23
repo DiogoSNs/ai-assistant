@@ -26,11 +26,19 @@ import {
 } from "./protocol/messages.js";
 import {
   KIKI_SESSION_COOKIE,
+  authorizeRequest,
   buildSessionSetCookieHeader,
-  constantTimeStringEqual,
-  isRequestAuthorized,
+  isForeignOrigin,
+  pinRejectedResponse,
   renderPinUnlockHtml,
+  verifyPinAttempt,
 } from "./security/pinAuth.js";
+import {
+  PinRateLimiter,
+  normalizeClientKey,
+  type AttemptMap,
+  type PinGuard,
+} from "./security/pinRateLimiter.js";
 import { ReminderService } from "./session/reminders.js";
 import { AssistantSession } from "./session/sessionManager.js";
 import { dateTimeTool } from "./tools/dateTimeTool.js";
@@ -106,6 +114,7 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
   private readonly mochiGifs: SqliteMochiGifStore;
   private readonly pcBridge = new RemotePcBridgeProvider();
   private readonly reminders: ReminderService;
+  private readonly pinLimiter: PinRateLimiter;
   private bundle: RuntimeBundle | null = null;
   private socketSeq = 0;
 
@@ -116,6 +125,10 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
     });
     this.kv = new SqliteKvStore(this.ctx.storage.sql);
     this.mochiGifs = new SqliteMochiGifStore(this.ctx.storage.sql);
+    this.pinLimiter = new PinRateLimiter({
+      load: () => this.kv.getJson<AttemptMap>("pin_attempts") ?? {},
+      save: (attempts) => this.kv.setJson("pin_attempts", attempts),
+    });
     // O alarme do Durable Object acorda a Kiki na hora do lembrete, mesmo após reinício
     this.reminders = new ReminderService(
       new SqliteReminderStore(this.kv),
@@ -125,6 +138,17 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
           : this.ctx.storage.setAlarm(dueAt));
       },
     );
+  }
+
+  // Chamados via RPC pelo Worker: o contador precisa ser único entre todas as bordas
+  public pinRetryAfter(client: string): number {
+    return this.pinLimiter.retryAfter(client);
+  }
+  public pinFailed(client: string, guess: string): void {
+    this.pinLimiter.recordFailure(client, guess);
+  }
+  public pinSucceeded(client: string): void {
+    this.pinLimiter.recordSuccess(client);
   }
 
   public override async alarm(): Promise<void> {
@@ -460,6 +484,31 @@ export default {
 
       // 2. Endpoints de autenticação por PIN (POST desbloqueia com cookie seguro, DELETE sai)
       const expectedPin = env.KIKI_ACCESS_PIN?.trim();
+      const stub = env.KIKI_BRAIN.getByName("didi-main");
+      const guard: PinGuard = {
+        retryAfter: (client) => stub.pinRetryAfter(client),
+        recordFailure: (client, guess) => stub.pinFailed(client, guess),
+        recordSuccess: (client) => stub.pinSucceeded(client),
+      };
+      const client = normalizeClientKey(request.headers.get("cf-connecting-ip"));
+
+      // Publicada sem PIN, a Kiki fica fechada em vez de aberta para a internet inteira
+      const isLocalDev = ["localhost", "127.0.0.1"].includes(url.hostname);
+      if (!expectedPin && !isLocalDev && path !== "/health") {
+        return Response.json(
+          {
+            error:
+              "PIN não configurado. Rode 'npx wrangler secret put KIKI_ACCESS_PIN' em backend/.",
+          },
+          { status: 503 },
+        );
+      }
+
+      const changesState = !["GET", "HEAD", "OPTIONS"].includes(request.method);
+      if ((changesState || path === "/ws") && isForeignOrigin(request)) {
+        return Response.json({ error: "Origem não permitida." }, { status: 403 });
+      }
+
       if (path === "/auth/pin") {
         if (request.method === "DELETE") {
           return Response.json(
@@ -479,15 +528,13 @@ export default {
             pin?: unknown;
           };
           const provided = typeof body.pin === "string" ? body.pin.trim() : "";
-          if (
-            !provided ||
-            !(await constantTimeStringEqual(provided, expectedPin))
-          ) {
-            return Response.json(
-              { ok: false, error: "PIN incorreto." },
-              { status: 401 },
-            );
-          }
+          const check = await verifyPinAttempt(
+            provided,
+            expectedPin,
+            guard,
+            client,
+          );
+          if (!check.ok) return pinRejectedResponse(check.retryAfter);
           const setCookie = await buildSessionSetCookieHeader(
             expectedPin,
             url.protocol === "https:",
@@ -502,8 +549,8 @@ export default {
 
       // 3. Verificação obrigatória do PIN para todas as rotas exceto /health
       if (expectedPin && path !== "/health") {
-        const ok = await isRequestAuthorized(request, expectedPin);
-        if (!ok) {
+        const check = await authorizeRequest(request, expectedPin, guard, client);
+        if (!check.ok) {
           if (
             request.method === "GET" &&
             (path === "/" || path === "/voice" || path === "/voice.html")
@@ -516,10 +563,7 @@ export default {
               },
             });
           }
-          return Response.json(
-            { error: "UNAUTHORIZED", message: "PIN necessário." },
-            { status: 401 },
-          );
+          return pinRejectedResponse(check.retryAfter);
         }
       }
 
@@ -548,7 +592,6 @@ export default {
       }
 
       // 5. Demais rotas (/ws, /health, /api/*, /auth/google/*, /auth/spotify/*) -> KikiBrainDO
-      const stub = env.KIKI_BRAIN.getByName("didi-main");
       return stub.fetch(request);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);

@@ -15,11 +15,14 @@ import {
 } from "./protocol/messages.js";
 import {
   KIKI_SESSION_COOKIE,
+  authorizeRequest,
   buildSessionSetCookieHeader,
-  constantTimeStringEqual,
-  isRequestAuthorized,
+  isForeignOrigin,
+  pinRejectedResponse,
   renderPinUnlockHtml,
+  verifyPinAttempt,
 } from "./security/pinAuth.js";
+import { PinRateLimiter, normalizeClientKey } from "./security/pinRateLimiter.js";
 import type { ReminderService } from "./session/reminders.js";
 import {
   AssistantSession,
@@ -113,6 +116,15 @@ export function registerRoutes(
     reminders,
   }: RegisterRoutesOptions,
 ): Hono {
+  // Outro site aberto no navegador não pode comandar a Kiki (WebSocket ou POST/PUT/DELETE)
+  app.use("*", async (c, next) => {
+    const changesState = !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
+    if ((changesState || c.req.path === "/ws") && isForeignOrigin(c.req.raw)) {
+      return c.json({ error: "Origem não permitida." }, 403);
+    }
+    await next();
+  });
+
   const configuredPin = accessPin?.trim();
   if (configuredPin) {
     const publicPaths = new Set([
@@ -122,12 +134,24 @@ export function registerRoutes(
       "/auth/pin",
     ]);
 
+    const guard = new PinRateLimiter();
+    /** Endereço do cliente exposto pelo @hono/node-server (ausente em testes). */
+    const clientOf = (env: unknown) =>
+      normalizeClientKey(
+        (env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)
+          ?.incoming?.socket?.remoteAddress,
+      );
+
     app.post("/auth/pin", async (c) => {
       const body = (await c.req.json().catch(() => ({}))) as { pin?: unknown };
       const provided = typeof body.pin === "string" ? body.pin.trim() : "";
-      if (!provided || !(await constantTimeStringEqual(provided, configuredPin))) {
-        return c.json({ ok: false, error: "PIN incorreto." }, 401);
-      }
+      const check = await verifyPinAttempt(
+        provided,
+        configuredPin,
+        guard,
+        clientOf(c.env),
+      );
+      if (!check.ok) return pinRejectedResponse(check.retryAfter);
       const isHttps = new URL(c.req.url).protocol === "https:";
       const setCookie = await buildSessionSetCookieHeader(configuredPin, isHttps);
       return c.json({ ok: true }, 200, { "Set-Cookie": setCookie });
@@ -144,8 +168,13 @@ export function registerRoutes(
         await next();
         return;
       }
-      const ok = await isRequestAuthorized(c.req.raw, configuredPin);
-      if (ok) {
+      const check = await authorizeRequest(
+        c.req.raw,
+        configuredPin,
+        guard,
+        clientOf(c.env),
+      );
+      if (check.ok) {
         await next();
         return;
       }
@@ -154,7 +183,7 @@ export function registerRoutes(
           "Cache-Control": "no-store",
         });
       }
-      return c.json({ error: "UNAUTHORIZED", message: "PIN necessário." }, 401);
+      return pinRejectedResponse(check.retryAfter);
     });
   }
 

@@ -129,6 +129,46 @@ describe("Etapa 6A — Segurança por PIN e Persistência SQLite (Cloudflare Wor
     expect(await unlockedHome.text()).toContain("KIKI_UNLOCKED");
   });
 
+  it("bloqueia o PIN após 5 palpites diferentes, inclusive por cookie forjado, sem derrubar quem já entrou", async () => {
+    const pin = "987654";
+    const app = registerRoutes(new Hono(), { accessPin: pin });
+    const tryPin = (value: string) =>
+      app.request("/auth/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: value }),
+      });
+
+    // Repetir o mesmo palpite não conta de novo
+    for (let i = 0; i < 8; i++) expect((await tryPin("000000")).status).toBe(401);
+    for (const guess of ["1", "2"]) expect((await tryPin(guess)).status).toBe(401);
+    for (const forged of ["aaa", "bbb"]) {
+      await app.request("/api/voices", {
+        headers: { Cookie: `${KIKI_SESSION_COOKIE}=${forged}` },
+      });
+    }
+
+    const blocked = await tryPin(pin);
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
+
+    const cookie = `${KIKI_SESSION_COOKIE}=${await deriveSessionToken(pin)}`;
+    const device = await app.request("/api/voices", { headers: { Cookie: cookie } });
+    expect(device.status).toBe(200);
+  });
+
+  it("recusa comandos vindos de outro site aberto no navegador", async () => {
+    const app = registerRoutes(new Hono(), {});
+    const post = (origin?: string) =>
+      app.request("http://localhost:3001/api/smart-home/scene", {
+        method: "POST",
+        headers: origin ? { Origin: origin } : {},
+      });
+    expect((await post("https://site-malicioso.com")).status).toBe(403);
+    expect((await post("http://localhost:3001")).status).toBe(503);
+    expect((await post()).status).toBe(503);
+  });
+
   it("persiste todos os stores (OAuth, notas, cota TTS, casa virtual e GIFs BLOB) no SQLite do Durable Object", () => {
     const sql = createInMemorySql();
     initKikiSqliteSchema(sql);
