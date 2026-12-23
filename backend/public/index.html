@@ -2,10 +2,11 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="description" content="Kiki, companheira de mesa com voz, música e casa inteligente." />
   <title>Kiki</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -21,6 +22,7 @@
       --accent: #ffffff;
       --ok: #34d399;
       --warn: #fbbf24;
+      --danger: #fb7185;
     }
 
     * {
@@ -38,6 +40,7 @@
       margin: 0;
       padding: 0;
       width: 100%;
+      height: 100vh;
       height: 100dvh;
       overflow: hidden;
       background: var(--bg);
@@ -137,6 +140,11 @@
 
     #sleep-blackout.active { opacity: 1; }
 
+    /* Com a tela apagada, nada pode ficar aceso (anel e botão de menu inclusive) */
+    #face-ring-svg { transition: opacity 1.5s ease; }
+    #sleep-blackout.active ~ #face-ring-svg { opacity: 0; }
+    body.blackout #btn-menu:not(:hover):not(:focus-visible) { opacity: 0; }
+
     /* Legenda discreta flutuante */
     #subtitle-bar {
       position: fixed;
@@ -145,7 +153,7 @@
       transform: translateX(-50%);
       max-width: min(88vw, 620px);
       padding: 9px 18px;
-      border-radius: 999px;
+      border-radius: 20px;
       background: rgba(14, 15, 20, 0.82);
       border: 1px solid rgba(255, 255, 255, 0.1);
       color: rgba(255, 255, 255, 0.92);
@@ -160,6 +168,27 @@
     }
 
     #subtitle-bar.visible { opacity: 1; }
+
+    /* No máximo 3 linhas para não cobrir o rosto; o texto completo fica na conversa */
+    #subtitle-text {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      overflow: hidden;
+    }
+
+    /* Foco de teclado sempre visível (não aparece em toques e cliques) */
+    :focus-visible {
+      outline: 2px solid #60a5fa;
+      outline-offset: 2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
 
     /* Botão minimalista no canto superior esquerdo */
     #btn-menu {
@@ -177,7 +206,7 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      opacity: 0.22;
+      opacity: 0.45;
       backdrop-filter: blur(10px);
       transition: opacity 0.2s ease, background 0.2s ease, transform 0.15s ease;
     }
@@ -816,9 +845,10 @@
     }
 
     body.desktop-mode:not(.desktop-expanded):hover #btn-menu {
-      opacity: 0.78;
+      opacity: 0.6;
     }
 
+    body.desktop-mode:not(.desktop-expanded) #btn-menu:focus-visible,
     body.desktop-mode:not(.desktop-expanded) #btn-menu:hover {
       opacity: 1;
       background: rgba(24, 26, 34, 0.98);
@@ -826,14 +856,6 @@
 
     body.desktop-mode.desktop-expanded #desktop-drag-bar {
       top: 8px;
-    }
-
-    body.desktop-mode:not(.desktop-expanded):hover #btn-menu {
-      opacity: 0.6;
-    }
-
-    body.desktop-mode:not(.desktop-expanded) #btn-menu:hover {
-      opacity: 1;
     }
 
     body.desktop-mode:not(.desktop-expanded) #subtitle-bar {
@@ -866,10 +888,10 @@
 
   <!-- Palco OLED 100% limpo -->
   <main id="stage-root">
-    <div id="face-shell" class="round-frame">
+    <div id="face-shell" class="round-frame" role="button" tabindex="0" aria-label="Rosto da Kiki: acordar, interagir ou interromper">
       <canvas id="kiki-canvas"></canvas>
       <div id="mochi-overlay">
-        <img id="mochi-gif" alt="Kiki" />
+        <img id="mochi-gif" alt="" />
       </div>
       <div id="sleep-blackout"></div>
       <svg id="face-ring-svg" viewBox="0 0 244 244" aria-hidden="true">
@@ -887,10 +909,10 @@
   </main>
 
   <!-- Legenda discreta temporária -->
-  <div id="subtitle-bar"></div>
+  <div id="subtitle-bar" role="status"><span id="subtitle-text"></span></div>
 
   <!-- Botão discreto no canto superior esquerdo -->
-  <button id="btn-menu" type="button" aria-label="Menu da Kiki">
+  <button id="btn-menu" type="button" aria-label="Menu da Kiki" aria-controls="drawer" aria-expanded="false">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
       <line x1="4" y1="7" x2="20" y2="7" />
       <line x1="4" y1="12" x2="20" y2="12" />
@@ -899,7 +921,7 @@
   </button>
 
   <!-- Painel lateral moderno -->
-  <aside id="drawer" aria-hidden="true">
+  <aside id="drawer" aria-label="Painel da Kiki" inert>
     <div class="drawer-header">
       <div class="brand-wrap">
         <span class="brand-name">Kiki</span>
@@ -917,14 +939,14 @@
     </div>
 
     <!-- Navegação limpa em 3 abas -->
-    <nav class="tab-bar" role="tablist">
-      <button class="tab-btn active" data-tab="chat" type="button">Conversa</button>
-      <button class="tab-btn" data-tab="look" type="button">Aparência</button>
-      <button class="tab-btn" data-tab="links" type="button">Conexões</button>
-    </nav>
+    <div class="tab-bar" role="tablist" aria-label="Seções do painel">
+      <button id="tabbtn-chat" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tab-chat" data-tab="chat" type="button">Conversa</button>
+      <button id="tabbtn-look" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-look" tabindex="-1" data-tab="look" type="button">Aparência</button>
+      <button id="tabbtn-links" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-links" tabindex="-1" data-tab="links" type="button">Conexões</button>
+    </div>
 
     <!-- ABA 1: CONVERSA -->
-    <section id="tab-chat" class="tab-panel active">
+    <section id="tab-chat" class="tab-panel active" role="tabpanel" aria-labelledby="tabbtn-chat">
       <div class="quick-actions">
         <button id="btn-wake" class="action-pill primary" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -958,7 +980,7 @@
           </div>
         </div>
         <div class="input-pill">
-          <input id="txt-msg" type="text" placeholder="Mensagem para a Kiki..." />
+          <input id="txt-msg" type="text" aria-label="Mensagem para a Kiki" placeholder="Mensagem para a Kiki..." />
           <button id="btn-send" class="send-circle" type="button" aria-label="Enviar">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="19" x2="12" y2="5" />
@@ -970,7 +992,7 @@
     </section>
 
     <!-- ABA 2: APARÊNCIA -->
-    <section id="tab-look" class="tab-panel">
+    <section id="tab-look" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-look">
       <div class="group-label">Tela</div>
       <div class="card">
         <div class="row">
@@ -978,14 +1000,14 @@
             <span class="row-title">Moldura redonda</span>
             <span class="row-sub">Visual circular estilo visor OLED</span>
           </div>
-          <button id="btn-frame-toggle" class="switch-btn active" type="button" aria-label="Alternar moldura redonda"></button>
+          <button id="btn-frame-toggle" class="switch-btn active" type="button" role="switch" aria-checked="true" aria-label="Moldura redonda"></button>
         </div>
         <div class="row">
           <div class="row-info">
             <span class="row-title">Legendas na tela</span>
             <span class="row-sub">Mostra o texto falado discretamente</span>
           </div>
-          <button id="btn-toggle-subtitles" class="switch-btn active" type="button" aria-label="Alternar legendas"></button>
+          <button id="btn-toggle-subtitles" class="switch-btn active" type="button" role="switch" aria-checked="true" aria-label="Legendas na tela"></button>
         </div>
         <div class="row">
           <div class="row-info">
@@ -1022,7 +1044,7 @@
     </section>
 
     <!-- ABA 3: CONEXÕES -->
-    <section id="tab-links" class="tab-panel">
+    <section id="tab-links" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-links">
       <div class="group-label">Serviços conectados</div>
       <div class="card">
         <div class="row">

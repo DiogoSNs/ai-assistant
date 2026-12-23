@@ -31,6 +31,7 @@
   const mochiImg = $("mochi-gif");
   const sleepBlackout = $("sleep-blackout");
   const subtitleBar = $("subtitle-bar");
+  const subtitleText = $("subtitle-text");
   const btnMenu = $("btn-menu");
   const btnCloseDrawer = $("btn-close-drawer");
   const drawer = $("drawer");
@@ -213,6 +214,8 @@
   let sleepWarnTiredTimer = null;
   let sleepWarnYawnTimer = null;
   let sleepBlackoutTimer = null;
+  let blackoutPauseTimer = null;
+  let desktopNapTimer = null;
 
   // Reações físicas universais (tonta, cafuné, spam de cliques)
   let lastPointerX = 0;
@@ -268,22 +271,30 @@
     }
   }
 
+  /** Tempo de leitura confortável: entre 4 e 20 segundos conforme o tamanho do texto. */
+  function readingTimeMs(text) {
+    return Math.min(20_000, Math.max(4000, 1500 + text.length * 65));
+  }
+
   function showSubtitle(text, durationMs = 6000) {
     if (!subtitlesEnabled || !text) return;
     clearTimeout(subtitleTimer);
-    subtitleBar.textContent = text;
+    subtitleText.textContent = text;
     subtitleBar.classList.add("visible");
     subtitleTimer = setTimeout(() => {
       subtitleBar.classList.remove("visible");
     }, durationMs);
   }
 
+  const MAX_CHAT_MESSAGES = 200;
   function appendChat(who, text) {
     if (chatEmpty) chatEmpty.style.display = "none";
     const div = document.createElement("div");
     div.className = `chat-msg ${who}`;
     div.textContent = text;
     chatBox.appendChild(div);
+    const messages = chatBox.querySelectorAll(".chat-msg");
+    if (messages.length > MAX_CHAT_MESSAGES) messages[0].remove();
     chatBox.scrollTop = chatBox.scrollHeight;
   }
 
@@ -469,7 +480,19 @@
   function cancelSleepBlackout() {
     clearTimeout(sleepBlackoutTimer);
     sleepBlackoutTimer = null;
-    if (sleepBlackout) sleepBlackout.classList.remove("active");
+    setBlackout(false);
+  }
+
+  function setBlackout(active) {
+    clearTimeout(blackoutPauseTimer);
+    sleepBlackout?.classList.toggle("active", active);
+    document.body.classList.toggle("blackout", active);
+    if (active) {
+      // Espera a tela terminar de escurecer (1,5s) antes de parar de desenhar o rosto
+      blackoutPauseTimer = setTimeout(() => face.setPaused(true), 1600);
+    } else {
+      face.setPaused(false);
+    }
   }
 
   function startSleepBlackoutTimer() {
@@ -477,15 +500,14 @@
     // No PC Desktop ela fica sempre visível e pronta para ouvir "Kiki" — sem apagar a tela!
     if (desktopApi || currentState !== "sleeping") return;
     sleepBlackoutTimer = setTimeout(() => {
-      if (currentState === "sleeping" && sleepBlackout) {
-        sleepBlackout.classList.add("active");
-      }
+      if (currentState === "sleeping") setBlackout(true);
     }, SLEEP_BLACKOUT_DELAY_MS);
   }
 
   function clearSleepCountdownTimers() {
     clearTimeout(sleepWarnTiredTimer);
     clearTimeout(sleepWarnYawnTimer);
+    clearTimeout(desktopNapTimer);
     sleepWarnTiredTimer = null;
     sleepWarnYawnTimer = null;
   }
@@ -508,7 +530,7 @@
         // No PC Desktop, após o bocejo ela fecha os olhinhos (cochilo visual),
         // mas permanece 100% em standby ouvindo "Kiki" sem exigir toque para acordar!
         if (desktopApi) {
-          setTimeout(() => {
+          desktopNapTimer = setTimeout(() => {
             if (currentState === "standby") {
               hideMochiGif();
               face.setState("sleeping", "tired");
@@ -1802,7 +1824,7 @@
           lastAssistantText = msg.text;
           if (desktopApi) desktopApi.setLastAssistantText(msg.text);
           appendChat("kiki", msg.text);
-          showSubtitle(msg.text, 7500);
+          showSubtitle(msg.text, readingTimeMs(msg.text));
           if (msg.mood) {
             face.setState("speaking", msg.mood, msg.activity || null);
           }
@@ -1821,37 +1843,9 @@
           break;
 
         case "ui_config":
-          if (msg.frameMode === "round" || msg.frameMode === "fullscreen") {
-            const isRound = msg.frameMode === "round";
-            faceShell.classList.toggle("round-frame", isRound);
-            btnFrameToggle.classList.toggle("active", isRound);
-            setTimeout(() => face.resize(), 300);
-            face.resize();
-          }
-          if (
-            msg.visualMode === "hybrid" ||
-            msg.visualMode === "vector" ||
-            msg.visualMode === "mochi"
-          ) {
-            visualMode = msg.visualMode;
-            vmodeBtns.forEach((b) =>
-              b.classList.toggle("active", b.dataset.vmode === visualMode),
-            );
-            if (visualMode === "vector") {
-              hideMochiGif();
-              clearIdleGifTimer();
-            } else if (visualMode === "mochi" && currentState === "standby") {
-              triggerNextScaleReaction();
-            } else if (visualMode === "hybrid" && currentState === "standby") {
-              hideMochiGif();
-              scheduleIdleRandomGif();
-            }
-          }
-          if (typeof msg.subtitles === "boolean") {
-            subtitlesEnabled = msg.subtitles;
-            btnToggleSubtitles.classList.toggle("active", subtitlesEnabled);
-            if (!subtitlesEnabled) subtitleBar.classList.remove("visible");
-          }
+          if (msg.frameMode) setRoundFrame(msg.frameMode === "round");
+          if (msg.visualMode) setVisualMode(msg.visualMode);
+          if (typeof msg.subtitles === "boolean") setSubtitles(msg.subtitles);
           break;
 
         case "pc_command":
@@ -1928,14 +1922,76 @@
   }
 
   function setDrawerOpen(open) {
+    const hadFocus = drawer.contains(document.activeElement);
     drawer.classList.toggle("open", open);
     btnMenu.classList.toggle("open", open);
-    drawer.setAttribute("aria-hidden", String(!open));
+    btnMenu.setAttribute("aria-expanded", String(open));
+    drawer.toggleAttribute("inert", !open); // fechado, sai da navegação por teclado
+    if (open) btnCloseDrawer.focus({ preventScroll: true });
+    else if (hadFocus) btnMenu.focus({ preventScroll: true });
     if (desktopApi) {
       document.body.classList.toggle("desktop-expanded", open);
       desktopApi.setExpanded?.(open);
-      setTimeout(() => face.resize(), 180);
     }
+  }
+
+  // Preferências visuais: valem para o botão, para o pedido por voz e ficam salvas no aparelho
+  const PREFS_KEY = "kiki-prefs";
+  function readPrefs() {
+    try {
+      return JSON.parse(localStorage.getItem(PREFS_KEY)) || {};
+    } catch {
+      return {};
+    }
+  }
+  function savePref(name, value) {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ ...readPrefs(), [name]: value }));
+    } catch {}
+  }
+
+  function setRoundFrame(isRound) {
+    faceShell.classList.toggle("round-frame", isRound);
+    btnFrameToggle.classList.toggle("active", isRound);
+    btnFrameToggle.setAttribute("aria-checked", String(isRound));
+    savePref("roundFrame", isRound);
+  }
+
+  function setSubtitles(enabled) {
+    subtitlesEnabled = enabled;
+    btnToggleSubtitles.classList.toggle("active", enabled);
+    btnToggleSubtitles.setAttribute("aria-checked", String(enabled));
+    if (!enabled) subtitleBar.classList.remove("visible");
+    savePref("subtitles", enabled);
+  }
+
+  function setVisualMode(mode) {
+    if (!["hybrid", "vector", "mochi"].includes(mode)) return;
+    visualMode = mode;
+    vmodeBtns.forEach((b) => {
+      const active = b.dataset.vmode === mode;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
+    savePref("visualMode", mode);
+    if (mode === "vector") {
+      hideMochiGif();
+      clearIdleGifTimer();
+    } else if (currentState === "standby") {
+      if (mode === "mochi") {
+        triggerNextScaleReaction();
+      } else {
+        hideMochiGif();
+        scheduleIdleRandomGif();
+      }
+    }
+  }
+
+  function applySavedPrefs() {
+    const prefs = readPrefs();
+    if (typeof prefs.roundFrame === "boolean" && !desktopApi) setRoundFrame(prefs.roundFrame);
+    if (typeof prefs.subtitles === "boolean") setSubtitles(prefs.subtitles);
+    setVisualMode(prefs.visualMode || "hybrid");
   }
 
   // Integração exclusiva do App Desktop Windows (Electron)
@@ -2066,6 +2122,14 @@
     setDrawerOpen(!drawer.classList.contains("open"));
   });
   btnCloseDrawer.addEventListener("click", () => setDrawerOpen(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && drawer.classList.contains("open")) setDrawerOpen(false);
+  });
+  faceShell.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    faceShell.click();
+  });
 
   btnWake.addEventListener("click", () => {
     if (currentState === "sleeping") {
@@ -2093,72 +2157,74 @@
   tabBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.dataset.tab;
-      tabBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      tabBtns.forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-selected", String(b === btn));
+        b.tabIndex = b === btn ? 0 : -1;
+      });
       document.querySelectorAll(".tab-panel").forEach((p) => {
         p.classList.toggle("active", p.id === `tab-${target}`);
       });
     });
   });
 
+  document.querySelector(".tab-bar").addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    const list = [...tabBtns];
+    const next = list[(list.indexOf(document.activeElement) + step + list.length) % list.length];
+    next.focus();
+    next.click();
+  });
+
   // Cenas rápidas da Casa Inteligente direto no painel
   sceneBtns.forEach((btn) => {
     btn.addEventListener("click", async () => {
       const scene = btn.dataset.scene;
+      btn.disabled = true;
       try {
         const res = await fetch("/api/smart-home/scene", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ scene }),
         });
-        if (res.ok) {
-          showSubtitle(`Cena "${scene}" ativada!`, 2500);
-        }
-      } catch {}
+        const data = await res.json().catch(() => ({}));
+        showSubtitle(
+          res.ok ? `Cena "${scene}" ativada!` : data.error || "Não consegui ativar a cena.",
+          res.ok ? 2500 : 5000,
+        );
+      } catch {
+        showSubtitle("Sem conexão com a casa agora.", 4000);
+      } finally {
+        btn.disabled = false;
+      }
     });
   });
 
   btnFullscreen.addEventListener("click", () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
-      btnFullscreen.textContent = "Sair";
     } else {
       document.exitFullscreen?.().catch(() => {});
-      btnFullscreen.textContent = "Expandir";
     }
+  });
+  // Cobre também a saída pela tecla Esc
+  document.addEventListener("fullscreenchange", () => {
+    btnFullscreen.textContent = document.fullscreenElement ? "Sair" : "Expandir";
   });
 
   btnFrameToggle.addEventListener("click", () => {
-    const isRound = faceShell.classList.toggle("round-frame");
-    btnFrameToggle.classList.toggle("active", isRound);
-    setTimeout(() => face.resize(), 300);
-    face.resize();
+    setRoundFrame(!faceShell.classList.contains("round-frame"));
   });
-
   vmodeBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      visualMode = btn.dataset.vmode;
-      vmodeBtns.forEach((b) => b.classList.toggle("active", b.dataset.vmode === visualMode));
-      if (visualMode === "vector") {
-        hideMochiGif();
-        clearIdleGifTimer();
-      } else if (visualMode === "mochi" && currentState === "standby") {
-        triggerNextScaleReaction();
-      } else if (visualMode === "hybrid" && currentState === "standby") {
-        hideMochiGif();
-        scheduleIdleRandomGif();
-      }
-    });
+    btn.addEventListener("click", () => setVisualMode(btn.dataset.vmode));
   });
 
   btnNextScaleGif.addEventListener("click", () => {
     triggerNextScaleReaction();
   });
 
-  btnToggleSubtitles.addEventListener("click", () => {
-    subtitlesEnabled = !subtitlesEnabled;
-    btnToggleSubtitles.classList.toggle("active", subtitlesEnabled);
-    if (!subtitlesEnabled) subtitleBar.classList.remove("visible");
-  });
+  btnToggleSubtitles.addEventListener("click", () => setSubtitles(!subtitlesEnabled));
 
   btnLocation.addEventListener("click", () => {
     if (!("geolocation" in navigator)) return;
@@ -2245,6 +2311,7 @@
     history.replaceState(null, "", "/");
   })();
 
+  applySavedPrefs();
   loadMochiCatalog();
   initIntegrationsStatus();
   connectWs();
