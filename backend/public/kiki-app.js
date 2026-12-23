@@ -157,7 +157,7 @@
   let followUpRaf = null;
   let lastAssistantText = "";
   let visualMode = "hybrid"; // "hybrid" | "vector" | "mochi"
-  let subtitlesEnabled = true;
+  let subtitlesEnabled = false;
   let subtitleTimer = null;
   let wakeWordDebounceTimer = null;
   let kikiVolume = 1.0;
@@ -276,8 +276,14 @@
     return Math.min(20_000, Math.max(4000, 1500 + text.length * 65));
   }
 
-  function showSubtitle(text, durationMs = 6000) {
-    if (!subtitlesEnabled || !text) return;
+  /** Texto da conversa: só aparece com as legendas ligadas. */
+  function showSubtitle(text, durationMs) {
+    if (subtitlesEnabled) showNotice(text, durationMs);
+  }
+
+  /** Avisos e erros: aparecem sempre, mesmo com as legendas desligadas. */
+  function showNotice(text, durationMs = 6000) {
+    if (!text) return;
     clearTimeout(subtitleTimer);
     subtitleText.textContent = text;
     subtitleBar.classList.add("visible");
@@ -1045,7 +1051,7 @@
       return;
     }
     if (!ok) {
-      showSubtitle("Microfone indisponível — verifique a permissão", 4000);
+      showNotice("Microfone indisponível — verifique a permissão", 4000);
       sendWs({ type: "listen_stop", reason: "mic_unavailable" });
       return;
     }
@@ -1883,7 +1889,7 @@
           break;
 
         case "error":
-          showSubtitle(`Aviso: ${msg.message}`, 4000);
+          showNotice(`Aviso: ${msg.message}`, 4000);
           if (msg.code === "TTS_ERROR" && lastAssistantText) {
             speakBrowserFallback(lastAssistantText);
           }
@@ -2194,12 +2200,12 @@
           body: JSON.stringify({ scene }),
         });
         const data = await res.json().catch(() => ({}));
-        showSubtitle(
+        showNotice(
           res.ok ? `Cena "${scene}" ativada!` : data.error || "Não consegui ativar a cena.",
           res.ok ? 2500 : 5000,
         );
       } catch {
-        showSubtitle("Sem conexão com a casa agora.", 4000);
+        showNotice("Sem conexão com a casa agora.", 4000);
       } finally {
         btn.disabled = false;
       }
@@ -2268,7 +2274,7 @@
     appendChat("didi", text);
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       pendingTexts.push(text);
-      showSubtitle("Sem conexão. Envio assim que voltar.", 4000);
+      showNotice("Sem conexão. Envio assim que voltar.", 4000);
       return;
     }
     // Texto não passa por "listening": digitar nunca liga o microfone
@@ -2314,7 +2320,7 @@
         : connected === "google"
           ? `✓ Google (${account === "faculdade" ? "Faculdade" : "Pessoal"}) conectado!`
           : "✓ Conectado!";
-    showSubtitle(label, 4200);
+    showNotice(label, 4200);
     history.replaceState(null, "", "/");
   })();
 
