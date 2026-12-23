@@ -14,6 +14,30 @@
   const OLED_RIM = "#ffffff";
   const OLED_MID = "#b8b8b8";
 
+  /** WebViews antigos (Chrome < 99) não têm roundRect. Aceita raio único ou [tl, tr, br, bl]. */
+  if (!CanvasRenderingContext2D.prototype.roundRect) {
+    CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, radii = 0) {
+      const max = Math.min(Math.abs(w), Math.abs(h)) / 2;
+      const [tl, tr, br, bl] = (Array.isArray(radii) ? radii : [radii, radii, radii, radii]).map(
+        (r) => Math.max(0, Math.min(r, max)),
+      );
+      this.moveTo(x + tl, y);
+      this.arcTo(x + w, y, x + w, y + h, tr);
+      this.arcTo(x + w, y + h, x, y + h, br);
+      this.arcTo(x, y + h, x, y, bl);
+      this.arcTo(x, y, x + w, y, tl);
+      this.closePath();
+    };
+  }
+
+  const FRAME_60_MS = 1000 / 60;
+  /** Dormindo quase nada se move: 20 quadros/s poupam bateria sem diferença visível. */
+  const SLEEP_FRAME_MS = 50;
+  /** Expressões de olho desenhado à mão, em que uma piscada causaria falha visual. */
+  const NO_BLINK_EXPRESSIONS = new Set([
+    "sleeping", "happy", "laughing", "kissy", "dizzy", "yawn", "winking", "crying", "embarrassed", "confused", "surprised",
+  ]);
+
   class Spring {
     constructor(value, stiffness = 0.15, damping = 0.72) {
       this.value = value;
@@ -22,10 +46,11 @@
       this.stiffness = stiffness;
       this.damping = damping;
     }
-    step() {
+    /** `k` = duração do quadro em unidades de 1/60 s (mesma velocidade em 30, 60 ou 144 Hz). */
+    step(k) {
       const force = (this.target - this.value) * this.stiffness;
-      this.vel = (this.vel + force) * this.damping;
-      this.value += this.vel;
+      this.vel = (this.vel + force * k) * Math.pow(this.damping, k);
+      this.value += this.vel * k;
       return this.value;
     }
     impulse(v) {
@@ -114,8 +139,13 @@
       };
 
       this._rafId = null;
-      this._boundResize = () => this.resize();
-      window.addEventListener("resize", this._boundResize);
+      this._lastFrameAt = 0;
+      this._paused = false;
+      // Redimensionar limpa o canvas, então só marcamos aqui e aplicamos dentro do próximo quadro
+      this._needsResize = true;
+      const markResize = () => { this._needsResize = true; };
+      window.addEventListener("resize", markResize);
+      if ("ResizeObserver" in window) new ResizeObserver(markResize).observe(canvas);
       this.resize();
       this._applyTargets("sleeping");
     }
@@ -123,6 +153,9 @@
     resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = this.canvas.getBoundingClientRect();
+      this._needsResize = false;
+      this.width = rect.width;
+      this.height = rect.height;
       this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
       this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -130,9 +163,24 @@
 
     start() {
       if (this._rafId) return;
+      this._lastFrameAt = 0;
       const loop = (now) => {
-        this._render(now);
+        // Agenda antes de desenhar: um erro em um quadro não congela o rosto para sempre
         this._rafId = requestAnimationFrame(loop);
+        if (this._paused) return;
+        const elapsed = this._lastFrameAt ? now - this._lastFrameAt : FRAME_60_MS;
+        if (this.assistantState === "sleeping" && !this.overrideMood && elapsed < SLEEP_FRAME_MS - 4) return;
+        this._lastFrameAt = now;
+        try {
+          if (this._needsResize) this.resize();
+          this._render(now, Math.min(3, elapsed / FRAME_60_MS));
+        } catch (err) {
+          this._needsResize = true; // restaura o estado do canvas no próximo quadro
+          if (!this._renderErrorLogged) {
+            this._renderErrorLogged = true;
+            console.error("[kiki-face] falha ao desenhar", err);
+          }
+        }
       };
       this._rafId = requestAnimationFrame(loop);
     }
@@ -142,7 +190,12 @@
         cancelAnimationFrame(this._rafId);
         this._rafId = null;
       }
-      window.removeEventListener("resize", this._boundResize);
+    }
+
+    /** Para de desenhar enquanto o rosto está coberto (tela apagada). */
+    setPaused(paused) {
+      this._paused = Boolean(paused);
+      this._lastFrameAt = 0;
     }
 
     setState(state, mood, activity = null) {
@@ -860,10 +913,10 @@
       ctx.restore();
     }
 
-    _render(now) {
+    _render(now, k = 1) {
       const t = now / 1000;
-      const w = this.canvas.getBoundingClientRect().width;
-      const h = this.canvas.getBoundingClientRect().height;
+      const w = this.width;
+      const h = this.height;
       const unit = Math.max(54, Math.min(w, h) * 0.31);
       const expr = this._resolveEffectiveExpression(now);
 
@@ -901,10 +954,7 @@
       }
 
       // Piscadas naturais (sem glitch em expressões com pálpebra assimétrica como confused)
-      const noBlinkExprs = new Set([
-        "sleeping", "happy", "laughing", "kissy", "dizzy", "yawn", "winking", "crying", "embarrassed", "confused", "surprised",
-      ]);
-      if (!noBlinkExprs.has(expr) && now > this.nextBlinkAt) {
+      if (!NO_BLINK_EXPRESSIONS.has(expr) && now > this.nextBlinkAt) {
         const isSlowNight = this._isLateNight() && this.assistantState === "standby";
         this.s.blink.target = 1;
         setTimeout(() => { this.s.blink.target = 0; }, isSlowNight ? 180 : 105);
@@ -912,28 +962,28 @@
       }
 
       // Passo das molas
-      const gazeX = this.s.gazeX.step();
-      const gazeY = this.s.gazeY.step();
-      const headTilt = this.s.headTilt.step();
-      const leftW = this.s.leftW.step();
-      const leftH = this.s.leftH.step();
-      const rightW = this.s.rightW.step();
-      const rightH = this.s.rightH.step();
-      const topLidL = this.s.topLidL.step();
-      const topLidR = this.s.topLidR.step();
-      const topTiltL = this.s.topTiltL.step();
-      const topTiltR = this.s.topTiltR.step();
-      const browAlpha = this.s.browAlpha.step();
-      const browLiftL = this.s.browLiftL.step();
-      const browLiftR = this.s.browLiftR.step();
-      const browAngleL = this.s.browAngleL.step();
-      const browAngleR = this.s.browAngleR.step();
-      const mouthAlpha = this.s.mouthAlpha.step();
-      const mouthOpen = this.s.mouthOpen.step();
-      const mouthCurve = this.s.mouthCurve.step();
-      const mouthWidth = this.s.mouthWidth.step();
-      const bounceY = this.s.bounceY.step();
-      const blinkVal = this.s.blink.step();
+      const gazeX = this.s.gazeX.step(k);
+      const gazeY = this.s.gazeY.step(k);
+      const headTilt = this.s.headTilt.step(k);
+      const leftW = this.s.leftW.step(k);
+      const leftH = this.s.leftH.step(k);
+      const rightW = this.s.rightW.step(k);
+      const rightH = this.s.rightH.step(k);
+      const topLidL = this.s.topLidL.step(k);
+      const topLidR = this.s.topLidR.step(k);
+      const topTiltL = this.s.topTiltL.step(k);
+      const topTiltR = this.s.topTiltR.step(k);
+      const browAlpha = this.s.browAlpha.step(k);
+      const browLiftL = this.s.browLiftL.step(k);
+      const browLiftR = this.s.browLiftR.step(k);
+      const browAngleL = this.s.browAngleL.step(k);
+      const browAngleR = this.s.browAngleR.step(k);
+      const mouthAlpha = this.s.mouthAlpha.step(k);
+      const mouthOpen = this.s.mouthOpen.step(k);
+      const mouthCurve = this.s.mouthCurve.step(k);
+      const mouthWidth = this.s.mouthWidth.step(k);
+      const bounceY = this.s.bounceY.step(k);
+      const blinkVal = this.s.blink.step(k);
 
       // Fundo preto absoluto OLED
       const ctx = this.ctx;
