@@ -95,7 +95,7 @@ export interface ToolDefinition<TArgs = Record<string, unknown>> {
   /** Schema JSON enviado ao modelo para decidir argumentos. */
   readonly jsonSchema: ToolJsonSchema;
   /** Schema Zod usado para validar argumentos antes da execução real. */
-  readonly argsSchema: z.ZodType<TArgs, z.ZodTypeDef, unknown>;
+  readonly argsSchema: z.ZodType<TArgs>;
   execute(args: TArgs, ctx: ToolExecutionContext): Promise<string>;
 }
 

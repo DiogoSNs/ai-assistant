@@ -30,8 +30,8 @@ export const UserProfileSchema = z
       })
       .passthrough()
       .optional(),
-    techStack: z.record(z.array(z.string())).optional(),
-    setupAndHardware: z.record(z.string()).optional(),
+    techStack: z.record(z.string(), z.array(z.string())).optional(),
+    setupAndHardware: z.record(z.string(), z.string()).optional(),
     interests: z.array(z.string()).default([]),
     preferences: z.array(z.string()).default([]),
     notes: z.array(z.string()).default([]),
