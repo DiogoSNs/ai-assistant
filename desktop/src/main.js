@@ -2,7 +2,7 @@
  * Kiki Desktop — App Flutuante Redondo no Windows (Electron — Etapa 6B / ADR #008)
  *
  * Recursos:
- * - Janela redonda transparente sem moldura (280x280 compacta <-> 780x580 expandida)
+ * - Janela redonda transparente sem moldura (304x320 compacta <-> 780x580 expandida)
  * - Sempre por cima + posição persistida no cantinho da tela
  * - Ícone na bandeja (System Tray) + Iniciar com o Windows
  * - Atalho global `Alt+K` para chamar/interromper a Kiki de qualquer aplicativo
@@ -27,6 +27,11 @@ const {
 const { executePcCommand } = require("./windowsPcControl");
 
 const KIKI_URL = process.env.KIKI_URL || "https://kiki.diogosns.workers.dev";
+const KIKI_ORIGIN = new URL(KIKI_URL).origin;
+const OFFLINE_PAGE = path.join(__dirname, "offline.html");
+// Portas fixas: o cache do modelo de voz (54 MB) é por endereço, e porta aleatória criava uma cópia por abertura
+const WAKE_PORTS = [47653, 47654, 47655, 47656];
+const FIRST_RANDOM_PORT = 49152;
 // Janela 304x320 com respiro superior de 34px para ficar 100% abaixo da faixa DWM (0..30px) do Windows!
 const COMPACT_WIDTH = 304;
 const COMPACT_HEIGHT = 320;
@@ -50,6 +55,11 @@ let isExpanded = false;
 let isAlwaysOnTop = true;
 let isQuitting = false;
 let compactBounds = null;
+let hotkeyRegistered = false;
+let savePositionTimer = null;
+let reloadTimer = null;
+let loadFailures = 0;
+let wakeRestarts = 0;
 let wakeStatus = fs.existsSync(MODEL_TAR_GZ) ? "loading" : "missing_model";
 let wakeStatusDetail = fs.existsSync(MODEL_TAR_GZ)
   ? "Iniciando modelo offline..."
@@ -83,6 +93,62 @@ function savePrefs(patch) {
   } catch {}
 }
 
+/** Compara a origem inteira: "https://kiki.exemplo.com.site-falso.com" não passa. */
+function hasKikiOrigin(url) {
+  try {
+    return new URL(url).origin === KIKI_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Só a própria Kiki pode comandar o app. Durante o login, páginas do Google/Spotify
+ * abrem nesta mesma janela e não podem mexer no computador.
+ */
+function isTrustedSender(ev) {
+  return (
+    Boolean(mainWindow) &&
+    !mainWindow.isDestroyed() &&
+    ev.sender === mainWindow.webContents &&
+    ev.senderFrame === mainWindow.webContents.mainFrame &&
+    hasKikiOrigin(ev.senderFrame.url)
+  );
+}
+
+function isWakeWorker(ev) {
+  return (
+    Boolean(wakeWorkerWindow) &&
+    !wakeWorkerWindow.isDestroyed() &&
+    ev.sender === wakeWorkerWindow.webContents
+  );
+}
+
+function openInBrowser(url) {
+  try {
+    if (["https:", "http:"].includes(new URL(url).protocol)) void shell.openExternal(url);
+  } catch {}
+}
+
+/** Remove as cópias do modelo de voz deixadas pelas antigas portas aleatórias. */
+function removeStaleVoiceCaches() {
+  const dir = path.join(app.getPath("userData"), "IndexedDB");
+  const kikiPort = Number(new URL(KIKI_URL).port);
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const port = Number(/^http_127\.0\.0\.1_(\d+)\.indexeddb\.(?:blob|leveldb)$/.exec(name)?.[1]);
+    if (!port || port < FIRST_RANDOM_PORT || port === kikiPort) continue;
+    try {
+      fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+    } catch {}
+  }
+}
+
 /** Carrega o ícone oficial da Kiki em PNG/ICO real (evita fallback do átomo Electron no Windows). */
 function loadKikiIcon(size) {
   const iconFile = fs.existsSync(ICON_PNG_PATH)
@@ -100,14 +166,20 @@ function loadKikiIcon(size) {
 }
 
 function getDefaultCompactBounds() {
-  const display = screen.getPrimaryDisplay();
-  const area = display.workArea;
   const saved = loadPrefs();
   if (typeof saved.x === "number" && typeof saved.y === "number") {
+    // Monitor onde ela estava (ou o mais próximo, se ele foi desconectado)
+    const area = screen.getDisplayMatching({
+      x: Math.round(saved.x),
+      y: Math.round(saved.y),
+      width: COMPACT_WIDTH,
+      height: COMPACT_HEIGHT,
+    }).workArea;
     const clampedX = Math.max(area.x, Math.min(saved.x, area.x + area.width - COMPACT_WIDTH));
     const clampedY = Math.max(area.y, Math.min(saved.y, area.y + area.height - COMPACT_HEIGHT));
     return { x: clampedX, y: clampedY, width: COMPACT_WIDTH, height: COMPACT_HEIGHT };
   }
+  const area = screen.getPrimaryDisplay().workArea;
   return {
     x: area.x + area.width - COMPACT_WIDTH - 24,
     y: area.y + area.height - COMPACT_HEIGHT - 24,
@@ -201,9 +273,18 @@ function applyAlwaysOnTop(flag) {
   rebuildTrayMenu();
 }
 
+/** O Windows só reconhece o registro se consultarmos com o mesmo programa e argumentos. */
+function loginItemOptions() {
+  const appDir = path.resolve(__dirname, "..");
+  return {
+    path: process.execPath,
+    args: [appDir.includes(" ") ? `"${appDir}"` : appDir],
+  };
+}
+
 function getAutoLaunchEnabled() {
   try {
-    return Boolean(app.getLoginItemSettings().openAtLogin);
+    return Boolean(app.getLoginItemSettings(loginItemOptions()).openAtLogin);
   } catch {
     return false;
   }
@@ -213,8 +294,7 @@ function setAutoLaunchEnabled(enabled) {
   try {
     app.setLoginItemSettings({
       openAtLogin: Boolean(enabled),
-      path: process.execPath,
-      args: [path.resolve(__dirname, "..")],
+      ...loginItemOptions(),
     });
   } catch {}
   rebuildTrayMenu();
@@ -238,7 +318,9 @@ function buildContextMenu() {
 
   return Menu.buildFromTemplate([
     {
-      label: `Chamar / Interromper Kiki (${HOTKEY})`,
+      label: hotkeyRegistered
+        ? `Chamar / Interromper Kiki (${HOTKEY})`
+        : `Chamar / Interromper Kiki (${HOTKEY} em uso por outro app)`,
       click: () => triggerHotkeyAction(),
     },
     {
@@ -284,7 +366,7 @@ function buildContextMenu() {
     },
     {
       label: "Recarregar Kiki",
-      click: () => mainWindow?.reload(),
+      click: () => loadKiki(),
     },
     { type: "separator" },
     {
@@ -300,6 +382,20 @@ function buildContextMenu() {
 function rebuildTrayMenu() {
   if (!tray) return;
   tray.setContextMenu(buildContextMenu());
+}
+
+function loadKiki() {
+  clearTimeout(reloadTimer);
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.loadURL(KIKI_URL).catch(() => {}); // falhas são tratadas em did-fail-load
+}
+
+/** Tenta de novo em 2s, 4s, 8s... até 1 minuto. */
+function scheduleReload() {
+  clearTimeout(reloadTimer);
+  const delay = Math.min(60_000, 2000 * 2 ** loadFailures);
+  loadFailures += 1;
+  reloadTimer = setTimeout(loadKiki, delay);
 }
 
 function createMainWindow() {
@@ -339,6 +435,7 @@ function createMainWindow() {
     icon: fs.existsSync(ICON_ICO_PATH) ? ICON_ICO_PATH : loadKikiIcon(256),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
+      additionalArguments: [`--kiki-origin=${KIKI_ORIGIN}`],
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
@@ -384,11 +481,23 @@ function createMainWindow() {
 
   // Links externos (ex.: resultados de pesquisa) abrem no navegador padrão
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (!url.startsWith(KIKI_URL)) {
-      shell.openExternal(url);
-      return { action: "deny" };
-    }
-    return { action: "allow" };
+    openInBrowser(url);
+    return { action: "deny" };
+  });
+
+  // Computador ligou antes do Wi-Fi, servidor fora do ar: mostra o aviso e segue tentando
+  mainWindow.webContents.on("did-fail-load", (_ev, code, _desc, _url, isMainFrame) => {
+    const ABORTED = -3; // navegação trocada por outra, não é falha
+    if (!isMainFrame || code === ABORTED) return;
+    setExpandedMode(false);
+    mainWindow.loadFile(OFFLINE_PAGE).catch(() => {});
+    scheduleReload();
+  });
+  mainWindow.webContents.on("did-navigate", (_ev, url) => {
+    if (hasKikiOrigin(url)) loadFailures = 0;
+  });
+  mainWindow.webContents.on("render-process-gone", (_ev, details) => {
+    if (!isQuitting && details.reason !== "clean-exit") scheduleReload();
   });
 
   mainWindow.webContents.on("did-finish-load", () => {
@@ -398,7 +507,7 @@ function createMainWindow() {
     });
   });
 
-  mainWindow.loadURL(KIKI_URL);
+  loadKiki();
 }
 
 function startWakeStaticServer() {
@@ -426,12 +535,17 @@ function startWakeStaticServer() {
       res.end("Not Found");
     });
 
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address();
-      wakeStaticServer = server;
-      resolve(`http://127.0.0.1:${addr.port}/wakeword.html`);
+    const candidates = [...WAKE_PORTS, 0]; // 0 = qualquer porta livre, só em último caso
+    const tryNextPort = () => server.listen(candidates.shift(), "127.0.0.1");
+    server.on("error", (err) => {
+      if (err.code === "EADDRINUSE" && candidates.length > 0) tryNextPort();
+      else reject(err);
     });
+    server.on("listening", () => {
+      wakeStaticServer = server;
+      resolve(`http://127.0.0.1:${server.address().port}/wakeword.html`);
+    });
+    tryNextPort();
   });
 }
 
@@ -443,7 +557,15 @@ async function createWakeWorkerWindow() {
     return;
   }
 
-  const wakeUrl = await startWakeStaticServer();
+  let wakeUrl;
+  try {
+    wakeUrl = await startWakeStaticServer();
+  } catch (err) {
+    wakeStatus = "error";
+    wakeStatusDetail = err.message;
+    rebuildTrayMenu();
+    return;
+  }
   wakeWorkerWindow = new BrowserWindow({
     show: false,
     width: 200,
@@ -456,6 +578,13 @@ async function createWakeWorkerWindow() {
     },
   });
 
+  wakeWorkerWindow.webContents.on("render-process-gone", (_ev, details) => {
+    if (isQuitting || details.reason === "clean-exit" || wakeRestarts >= 5) return;
+    wakeRestarts += 1;
+    setTimeout(() => {
+      if (wakeWorkerWindow && !wakeWorkerWindow.isDestroyed()) wakeWorkerWindow.loadURL(wakeUrl);
+    }, 3000 * wakeRestarts);
+  });
   wakeWorkerWindow.loadURL(wakeUrl);
 }
 
@@ -476,17 +605,22 @@ app.on("second-instance", () => {
 });
 
 app.whenReady().then(() => {
-  // Permite acesso ao microfone automaticamente para a nuvem da Kiki e o worker local
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-    if (permission === "media" || permission === "audioCapture" || permission === "fullscreen") {
-      callback(true);
-      return;
-    }
-    callback(false);
+  if (!gotLock) return;
+  removeStaleVoiceCaches();
+
+  // Microfone, localização e tela cheia: só para a Kiki. A janela oculta de voz recebe só o microfone
+  const KIKI_PERMISSIONS = ["media", "audioCapture", "fullscreen", "geolocation"];
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const fromWakeWorker = wakeWorkerWindow?.webContents === wc && permission === "media";
+    callback(
+      fromWakeWorker ||
+        (hasKikiOrigin(details.requestingUrl) && KIKI_PERMISSIONS.includes(permission)),
+    );
   });
 
   // IPC: janela, arrasto suave, menu de contexto, wake-word e ponte local do Windows
-  ipcMain.handle("kiki:set-expanded", (_ev, expanded) => {
+  ipcMain.handle("kiki:set-expanded", (ev, expanded) => {
+    if (!isTrustedSender(ev)) return { expanded: isExpanded };
     setExpandedMode(Boolean(expanded));
     return { expanded: isExpanded };
   });
@@ -497,8 +631,8 @@ app.whenReady().then(() => {
     return { x, y };
   });
 
-  ipcMain.on("kiki:set-window-pos", (_ev, { x, y }) => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+  ipcMain.on("kiki:set-window-pos", (ev, { x, y }) => {
+    if (!isTrustedSender(ev)) return;
     const nx = Math.round(Number(x));
     const ny = Math.round(Number(y));
     if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
@@ -513,21 +647,25 @@ app.whenReady().then(() => {
     } else {
       mainWindow.setBounds({ x: nx, y: ny, width: COMPACT_WIDTH, height: COMPACT_HEIGHT }, false);
       compactBounds = { x: nx, y: ny, width: COMPACT_WIDTH, height: COMPACT_HEIGHT };
-      savePrefs({ x: nx, y: ny });
+      // Grava em disco só quando o arrasto para, não a cada pixel
+      clearTimeout(savePositionTimer);
+      savePositionTimer = setTimeout(() => savePrefs({ x: nx, y: ny }), 400);
     }
   });
 
-  ipcMain.on("kiki:open-context-menu", () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+  ipcMain.on("kiki:open-context-menu", (ev) => {
+    if (!isTrustedSender(ev)) return;
     buildContextMenu().popup({ window: mainWindow });
   });
 
-  ipcMain.on("kiki:set-wake-mode", (_ev, mode) => {
+  ipcMain.on("kiki:set-wake-mode", (ev, mode) => {
+    if (!isTrustedSender(ev)) return;
     currentWakeMode = mode;
     syncWakeWorkerMode();
   });
 
-  ipcMain.on("kiki:set-last-assistant-text", (_ev, text) => {
+  ipcMain.on("kiki:set-last-assistant-text", (ev, text) => {
+    if (!isTrustedSender(ev)) return;
     lastAssistantText = text;
     syncWakeWorkerMode();
   });
@@ -541,7 +679,8 @@ app.whenReady().then(() => {
     wakeStatusDetail,
   }));
 
-  ipcMain.handle("kiki:pc-command", async (_ev, { command, args }) => {
+  ipcMain.handle("kiki:pc-command", async (ev, { command, args }) => {
+    if (!isTrustedSender(ev)) return { ok: false, error: "Origem não permitida." };
     try {
       const data = await executePcCommand(command, args);
       return { ok: true, data };
@@ -554,18 +693,21 @@ app.whenReady().then(() => {
   });
 
   // IPC do worker oculto de wake-word offline (Vosk)
-  ipcMain.on("wakeworker:status", (_ev, payload) => {
+  ipcMain.on("wakeworker:status", (ev, payload) => {
+    if (!isWakeWorker(ev)) return;
     wakeStatus = payload.status;
     wakeStatusDetail = payload.detail || "";
     rebuildTrayMenu();
     mainWindow?.webContents.send("kiki:wake-status", payload);
   });
 
-  ipcMain.on("wakeworker:wake-detected", (_ev, payload) => {
+  ipcMain.on("wakeworker:wake-detected", (ev, payload) => {
+    if (!isWakeWorker(ev)) return;
     mainWindow?.webContents.send("kiki:wake-word", payload);
   });
 
-  ipcMain.on("wakeworker:interrupt-detected", (_ev, payload) => {
+  ipcMain.on("wakeworker:interrupt-detected", (ev, payload) => {
+    if (!isWakeWorker(ev)) return;
     mainWindow?.webContents.send("kiki:interrupt-word", payload);
   });
 
@@ -583,9 +725,16 @@ app.whenReady().then(() => {
   rebuildTrayMenu();
 
   // Atalho global Alt+K para chamar ou interromper a Kiki de qualquer janela
-  globalShortcut.register(HOTKEY, () => {
+  hotkeyRegistered = globalShortcut.register(HOTKEY, () => {
     triggerHotkeyAction();
   });
+  rebuildTrayMenu();
+  if (!hotkeyRegistered) {
+    tray.displayBalloon({
+      title: "Kiki",
+      content: `O atalho ${HOTKEY} já é usado por outro programa. Chame dizendo "Kiki" ou pelo ícone.`,
+    });
+  }
 });
 
 app.on("will-quit", () => {

@@ -112,7 +112,8 @@ async function runPowerShell(script) {
   const { stdout } = await execFileAsync(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-    { timeout: 8_000, windowsHide: true },
+    // Menor que os 7s que a nuvem espera, para o erro real chegar até a Kiki
+    { timeout: 6_000, windowsHide: true },
   );
   return stdout.trim();
 }

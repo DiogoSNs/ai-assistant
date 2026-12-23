@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Kiki sem conexão</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; }
+    /* Mesma posição da bolinha: 244px centrada em (152, 180) */
+    main {
+      position: fixed; top: 58px; left: 30px; width: 244px; height: 244px;
+      box-sizing: border-box; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.22);
+      background: #000; color: #b8b8b8;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+      font: 13px/1.4 "Segoe UI", sans-serif; text-align: center;
+    }
+    .eyes { display: flex; gap: 46px; }
+    .eyes i { width: 44px; height: 7px; border-radius: 99px; background: #e6e6e6; }
+  </style>
+</head>
+<body>
+  <main role="status">
+    <div class="eyes" aria-hidden="true"><i></i><i></i></div>
+    <div>Sem conexão.<br />Tentando de novo...</div>
+  </main>
+</body>
+</html>

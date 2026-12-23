@@ -54,6 +54,8 @@
       let cooldownUntil = 0;
 
       let mediaStream = null;
+      let micOpening = false;
+      let micFailed = false;
       let audioCtx = null;
       let processorNode = null;
       let sourceNode = null;
@@ -119,7 +121,8 @@
       }
 
       async function startMicCapture() {
-        if (!model || mediaStream) return;
+        if (!model || mediaStream || micOpening) return;
+        micOpening = true;
         try {
           mediaStream = await navigator.mediaDevices.getUserMedia({
             video: false,
@@ -157,12 +160,19 @@
 
           sourceNode.connect(processorNode);
           processorNode.connect(audioCtx.destination);
+          if (micFailed) {
+            micFailed = false;
+            bridge.sendStatus("ready", "Microfone voltou");
+          }
         } catch (err) {
           stopMicCapture();
+          micFailed = true;
           bridge.sendStatus(
             "error",
             err && err.message ? `Microfone indisponível: ${err.message}` : "Microfone indisponível",
           );
+        } finally {
+          micOpening = false;
         }
       }
 
