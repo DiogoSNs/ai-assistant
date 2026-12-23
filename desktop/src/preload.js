@@ -5,7 +5,11 @@
  */
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("kikiDesktop", {
+// Páginas de login (Google/Spotify) abrem nesta janela e não recebem nenhum controle do app.
+// O processo principal confere a origem de novo em cada comando.
+const kikiOrigin = process.argv.find((a) => a.startsWith("--kiki-origin="))?.slice(14);
+
+if (location.origin === kikiOrigin) contextBridge.exposeInMainWorld("kikiDesktop", {
   isDesktop: true,
   platform: process.platform,
 
