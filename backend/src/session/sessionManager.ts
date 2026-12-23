@@ -14,6 +14,7 @@ import {
 } from "../protocol/messages.js";
 import { ConfirmationManager } from "../tools/confirmationManager.js";
 import type { DeviceLocation } from "../tools/types.js";
+import type { ReminderService } from "./reminders.js";
 import {
   DEFAULT_KIKI_VOICE,
   KIKI_VOICES,
@@ -94,6 +95,8 @@ export interface AssistantSessionOptions {
   tts?: TTSProvider;
   /** Voz inicial da sessão (padrão: pt-BR-FranciscaNeural). */
   defaultVoice?: string;
+  /** Lembretes persistentes compartilhados. Se omitido, vivem só nesta conexão. */
+  reminders?: ReminderService;
 }
 
 /**
@@ -120,6 +123,8 @@ export class AssistantSession {
   private readonly brain: BrainService;
   private readonly stt?: STTProvider;
   private readonly tts?: TTSProvider;
+  private readonly reminders?: ReminderService;
+  private unsubscribeReminders: (() => void) | null = null;
   private readonly emit: (message: ServerMessage) => void;
 
   private followUpTimer: ReturnType<typeof setTimeout> | null = null;
@@ -147,7 +152,8 @@ export class AssistantSession {
       "brain" in options ||
       "stt" in options ||
       "tts" in options ||
-      "defaultVoice" in options;
+      "defaultVoice" in options ||
+      "reminders" in options;
 
     const opts = isOptionsObject
       ? (options as AssistantSessionOptions)
@@ -161,6 +167,7 @@ export class AssistantSession {
       });
     this.stt = opts.stt;
     this.tts = opts.tts;
+    this.reminders = opts.reminders;
     this.voice = opts.defaultVoice ?? DEFAULT_KIKI_VOICE;
   }
 
@@ -198,6 +205,12 @@ export class AssistantSession {
             standbyTimeoutMs: this.config.standbyTimeoutMs,
           },
         });
+        this.unsubscribeReminders?.();
+        this.unsubscribeReminders =
+          this.reminders?.subscribe({
+            deviceId: this.deviceId,
+            deliver: (labels, late) => void this.triggerTimerAlert(labels, late),
+          }) ?? null;
         return;
 
       case "ping":
@@ -768,6 +781,10 @@ export class AssistantSession {
 
   /** Agenda um timer/lembrete proativo que faz a Kiki avisar o Didi quando o tempo acaba. */
   private scheduleProactiveTimer(delayMs: number, label: string): void {
+    if (this.reminders) {
+      this.reminders.schedule(delayMs, label, this.deviceId);
+      return;
+    }
     const handle = setTimeout(() => {
       this.scheduledTimers.delete(handle);
       void this.triggerTimerAlert([label], false);
@@ -818,6 +835,8 @@ export class AssistantSession {
     this.cancelActiveWork();
     this.clearTimers();
     this.confirmation.clear();
+    this.unsubscribeReminders?.();
+    this.unsubscribeReminders = null;
     for (const t of this.scheduledTimers) {
       clearTimeout(t);
     }

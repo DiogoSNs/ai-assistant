@@ -17,6 +17,7 @@ import {
   loadUserProfile,
 } from "./config/env.js";
 import { FileMochiGifStore } from "./integrations/mochiGifs.js";
+import { FileReminderStore, ReminderService } from "./session/reminders.js";
 
 /**
  * Ponto de entrada exclusivo para execução local em Node.js.
@@ -70,6 +71,7 @@ registerRoutes(app, {
   spotifyAuth,
   smartHome,
   pcControl,
+  reminders: new ReminderService(new FileReminderStore()),
 });
 
 const server = serve(

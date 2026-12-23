@@ -16,6 +16,11 @@ import type {
   StoredSpotifyToken,
   SpotifyTokenStore,
 } from "../integrations/spotifyAuth.js";
+import {
+  parseReminders,
+  type Reminder,
+  type ReminderStore,
+} from "../session/reminders.js";
 import type { NoteStore, StoredNote } from "../tools/memoryTools.js";
 import type {
   TtsUsageRecord,
@@ -106,6 +111,16 @@ export class SqliteNoteStore implements NoteStore {
   }
   public save(notes: StoredNote[]): void {
     this.kv.setJson("notes", notes);
+  }
+}
+
+export class SqliteReminderStore implements ReminderStore {
+  constructor(private readonly kv: SqliteKvStore) {}
+  public load(): Reminder[] {
+    return parseReminders(this.kv.getJson<unknown>("reminders"));
+  }
+  public save(reminders: Reminder[]): void {
+    this.kv.setJson("reminders", reminders);
   }
 }
 

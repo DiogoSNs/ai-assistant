@@ -20,6 +20,7 @@ import {
   isRequestAuthorized,
   renderPinUnlockHtml,
 } from "./security/pinAuth.js";
+import type { ReminderService } from "./session/reminders.js";
 import {
   AssistantSession,
   type SessionConfig,
@@ -60,6 +61,8 @@ export interface RegisterRoutesOptions {
   smartHome?: SmartHomeProvider;
   /** Provedor opcional de controle local do computador Windows. */
   pcControl?: PcControlProvider;
+  /** Lembretes persistentes compartilhados entre as conexões. */
+  reminders?: ReminderService;
 }
 
 const TtsPreviewBodySchema = z.object({
@@ -107,6 +110,7 @@ export function registerRoutes(
     spotifyAuth,
     smartHome,
     pcControl,
+    reminders,
   }: RegisterRoutesOptions,
 ): Hono {
   const configuredPin = accessPin?.trim();
@@ -617,6 +621,7 @@ export function registerRoutes(
               stt,
               tts,
               defaultVoice,
+              reminders,
             });
           },
 

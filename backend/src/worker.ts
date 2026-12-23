@@ -31,6 +31,7 @@ import {
   isRequestAuthorized,
   renderPinUnlockHtml,
 } from "./security/pinAuth.js";
+import { ReminderService } from "./session/reminders.js";
 import { AssistantSession } from "./session/sessionManager.js";
 import { dateTimeTool } from "./tools/dateTimeTool.js";
 import { createGoogleCalendarTools } from "./tools/google/calendarTools.js";
@@ -54,6 +55,7 @@ import {
   SqliteKvStore,
   SqliteMochiGifStore,
   SqliteNoteStore,
+  SqliteReminderStore,
   SqliteSpotifyTokenStore,
   SqliteTtsUsageStore,
   SqliteVirtualHomeStore,
@@ -103,6 +105,7 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
   private readonly kv: SqliteKvStore;
   private readonly mochiGifs: SqliteMochiGifStore;
   private readonly pcBridge = new RemotePcBridgeProvider();
+  private readonly reminders: ReminderService;
   private bundle: RuntimeBundle | null = null;
   private socketSeq = 0;
 
@@ -113,6 +116,19 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
     });
     this.kv = new SqliteKvStore(this.ctx.storage.sql);
     this.mochiGifs = new SqliteMochiGifStore(this.ctx.storage.sql);
+    // O alarme do Durable Object acorda a Kiki na hora do lembrete, mesmo após reinício
+    this.reminders = new ReminderService(
+      new SqliteReminderStore(this.kv),
+      (dueAt) => {
+        void (dueAt === null
+          ? this.ctx.storage.deleteAlarm()
+          : this.ctx.storage.setAlarm(dueAt));
+      },
+    );
+  }
+
+  public override async alarm(): Promise<void> {
+    this.reminders.flushDue();
   }
 
   private loadProfile(): UserProfile {
@@ -342,6 +358,7 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       stt: bundle.stt,
       tts: bundle.tts,
       defaultVoice: bundle.defaultVoice,
+      reminders: this.reminders,
     });
 
     server.addEventListener("message", (event) => {
