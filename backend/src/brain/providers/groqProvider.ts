@@ -108,15 +108,16 @@ export class GroqProvider implements LLMProvider {
 
     let response = await callGroq(buildPayload(!hasTools, hasTools));
 
-    // Se a Groq rejeitar o JSON/tool com 400 (comum em modelos reasoning sob response_format rígido),
-    // faz 1 nova tentativa sem response_format/tools — nosso parseBrainReplyJson() extrai o JSON com segurança!
+    // O modelo às vezes escreve o JSON ou a chamada de ferramenta com defeito, e a Groq devolve 400.
+    // Com ferramentas, repete com elas: sem elas a IA diria que fez algo que não fez.
+    // Sem ferramentas, repete sem o formato rígido: parseBrainReplyJson() extrai o JSON com segurança.
     if (response.status === 400) {
       const firstErr = await response.text().catch(() => "");
       if (
         firstErr.includes("json_validate_failed") ||
         firstErr.includes("tool_use_failed")
       ) {
-        response = await callGroq(buildPayload(false, false));
+        response = await callGroq(buildPayload(false, hasTools));
       } else {
         throw new ProviderHttpError(`Groq API erro 400: ${firstErr.slice(0, 300)}`, 400);
       }
