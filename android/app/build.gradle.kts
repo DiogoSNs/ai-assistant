@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.diogosns.kiki"
         minSdk = 33 // Android 13
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         ndk { abiFilters += "arm64-v8a" } // o reconhecedor de voz é código nativo
         buildConfigField("String", "KIKI_URL", "\"${kikiUrl.get()}\"")
         buildConfigField("String", "LIGHT_ON", "\"${localProperties.getProperty("luz.ligar", "")}\"")
