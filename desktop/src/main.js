@@ -504,8 +504,11 @@ function createMainWindow() {
     mainWindow.loadFile(OFFLINE_PAGE).catch(() => {});
     scheduleReload();
   });
-  mainWindow.webContents.on("did-navigate", (_ev, url) => {
-    if (hasKikiOrigin(url)) loadFailures = 0;
+  mainWindow.webContents.on("did-navigate", (_ev, url, httpCode) => {
+    if (!hasKikiOrigin(url)) return;
+    // O servidor respondeu com defeito (publicação no meio, por exemplo): tenta de novo sozinha
+    if (httpCode >= 500) scheduleReload();
+    else loadFailures = 0;
   });
   mainWindow.webContents.on("render-process-gone", (_ev, details) => {
     if (!isQuitting && details.reason !== "clean-exit") scheduleReload();

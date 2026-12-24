@@ -235,6 +235,9 @@ ${body}
 
 let previousVolumePercent;
 
+/** Tempo para ela dizer que vai suspender. */
+const SUSPEND_DELAY_MS = 6_000;
+
 async function executePcCommand(command, args = {}) {
   if (process.platform !== "win32") {
     throw new Error("Controle local do PC suportado apenas no Windows.");
@@ -344,9 +347,12 @@ async function executePcCommand(command, args = {}) {
       return { ok: true, action: "lock" };
 
     case "sleep":
-      await runPowerShell(
-        `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)`,
-      );
+      // Responde antes: o comando só terminaria quando o PC acordasse, e a Kiki avisa por voz
+      setTimeout(() => {
+        runPowerShell(
+          `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)`,
+        ).catch(() => {});
+      }, SUSPEND_DELAY_MS);
       return { ok: true, action: "sleep" };
 
     case "shutdown":

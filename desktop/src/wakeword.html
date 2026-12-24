@@ -12,6 +12,7 @@
 
       const bridge = window.kikiWakeBridge;
       const MODEL_URL = "/model.tar.gz";
+      const MIC_RETRY_MS = 5000;
 
       const WAKE_GRAMMAR = JSON.stringify([
         "kiki",
@@ -57,6 +58,7 @@
       let mediaStream = null;
       let micOpening = false;
       let micFailed = false;
+      let micRetryTimer = null;
       let audioCtx = null;
       let processorNode = null;
       let sourceNode = null;
@@ -159,6 +161,14 @@
             return;
           }
 
+          // Fone Bluetooth que desligou, cabo que saiu: abre de novo com o microfone que restou
+          for (const track of mediaStream.getAudioTracks()) {
+            track.onended = () => {
+              stopMicCapture();
+              retryMicLater(500);
+            };
+          }
+
           audioCtx = new AudioContext({ sampleRate: 16000 });
           sourceNode = audioCtx.createMediaStreamSource(mediaStream);
           processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
@@ -185,9 +195,17 @@
             "error",
             err && err.message ? `Microfone indisponível: ${err.message}` : "Microfone indisponível",
           );
+          retryMicLater(MIC_RETRY_MS);
         } finally {
           micOpening = false;
         }
+      }
+
+      function retryMicLater(delayMs) {
+        clearTimeout(micRetryTimer);
+        micRetryTimer = setTimeout(() => {
+          if (currentMode === "standby" || currentMode === "speaking") startMicCapture();
+        }, delayMs);
       }
 
       function stopMicCapture() {
