@@ -243,9 +243,19 @@
   let desktopNapTimer = null;
 
   // Reações físicas universais (tonta, cafuné, spam de cliques)
-  let lastPointerX = 0;
+  // Carinho é devagar; tonta é rápido e por mais tempo. A velocidade separa os dois gestos.
+  const FAST_FACES_PER_S = 2.4; // larguras do rosto por segundo
+  const SHAKE_MS = 1400;
+  const SHAKE_MIN_MS = 1200;
+  const SHAKE_FLIPS = 7;
+  const PET_MIN_MS = 250;
+  const DIZZY_MS = 2800;
+  let lastPointerX = null; // nulo = o ponteiro acabou de chegar
+  let flipX = 0; // onde contamos a última mudança de direção
   let lastPointerDir = 0;
   let shakeFlips = [];
+  let pointerSteps = []; // quanto o ponteiro andou há pouco: { at, faces }
+  let dizzyUntil = 0;
   let petActive = false;
   let petPrevX = 0;
   let petPrevY = 0;
@@ -651,8 +661,23 @@
 
   function triggerDizzyUniversal() {
     if (isAsleep()) return;
-    reactToGesture("dizzy", 2800);
+    dizzyUntil = Date.now() + DIZZY_MS;
+    shakeFlips = [];
+    pointerSteps = [];
+    petStage = 0;
+    petDistance = 0;
+    petStartedAt = 0;
+    petTriggeredThisDrag = true; // soltar o dedo não conta como toque
+    reactToGesture("dizzy", DIZZY_MS);
     lblScaleInfo.textContent = "Tonta! (@ @)";
+  }
+
+  /** Velocidade média do ponteiro, em larguras do rosto por segundo. */
+  function pointerSpeed(now, windowMs) {
+    const steps = pointerSteps.filter((step) => now - step.at < windowMs);
+    if (steps.length === 0) return 0;
+    const elapsed = Math.max(120, now - steps[0].at);
+    return (steps.reduce((sum, step) => sum + step.faces, 0) * 1000) / elapsed;
   }
 
   function handlePointerMove(e) {
@@ -660,23 +685,29 @@
     const relX = (e.clientX - rect.left) / rect.width;
     const relY = (e.clientY - rect.top) / rect.height;
     face.setPointer((relX - 0.5) * 2.2, (relY - 0.5) * 2.2, true);
-    lastInteractionAt = Date.now();
+    const now = Date.now();
+    lastInteractionAt = now;
+    if (lastPointerX === null) lastPointerX = flipX = e.clientX;
+    pointerSteps = pointerSteps.filter((step) => now - step.at < SHAKE_MS);
+    pointerSteps.push({ at: now, faces: Math.abs(e.clientX - lastPointerX) / rect.width });
+    lastPointerX = e.clientX;
 
-    // 1. Detecção universal de "sacudir muito rápido o mouse" -> Tonta!
-    const dx = e.clientX - lastPointerX;
+    // 1. Vaivém bem rápido, sem parar -> Tonta!
+    const dx = e.clientX - flipX;
     if (Math.abs(dx) > 22) {
       const dir = dx > 0 ? 1 : -1;
-      if (lastPointerDir !== 0 && dir !== lastPointerDir) {
-        const now = Date.now();
-        shakeFlips.push(now);
-        shakeFlips = shakeFlips.filter((ts) => now - ts < 750);
-        if (shakeFlips.length >= 5) {
-          shakeFlips = [];
-          triggerDizzyUniversal();
-        }
-      }
+      if (lastPointerDir !== 0 && dir !== lastPointerDir) shakeFlips.push(now);
       lastPointerDir = dir;
-      lastPointerX = e.clientX;
+      flipX = e.clientX;
+      shakeFlips = shakeFlips.filter((ts) => now - ts < SHAKE_MS);
+      if (
+        now > dizzyUntil &&
+        shakeFlips.length >= SHAKE_FLIPS &&
+        now - pointerSteps[0].at >= SHAKE_MIN_MS &&
+        pointerSpeed(now, SHAKE_MS) >= FAST_FACES_PER_S
+      ) {
+        triggerDizzyUniversal();
+      }
     }
 
     // 2. Detecção universal de "Cafuné" (arrastar devagar na parte superior da carinha):
@@ -687,10 +718,10 @@
       petPrevX = e.clientX;
       petPrevY = e.clientY;
 
-      if (relY < 0.48 && stepDist > 0 && stepDist < 36) {
+      const gentle = now > dizzyUntil && pointerSpeed(now, 400) < FAST_FACES_PER_S;
+      if (relY < 0.48 && stepDist > 0 && gentle) {
         petDistance += stepDist;
         if (isAsleep()) return; // dormindo não reage a carinho
-        const now = Date.now();
         if (petStartedAt === 0 && petDistance >= 20) {
           petStartedAt = now;
         }
@@ -698,7 +729,7 @@
         const pettingDuration = petStartedAt > 0 ? now - petStartedAt : 0;
 
         // Estágio 1: começou o carinho (~65px) -> mostra só os olhinhos felizes curtindo (kissy)
-        if (petStage === 0 && petDistance >= 65) {
+        if (petStage === 0 && petDistance >= 65 && pettingDuration >= PET_MIN_MS) {
           petStage = 1;
           pokeStage = 0;
           pokeStageClicks = 0;
@@ -737,7 +768,7 @@
     // Se já estava recebendo carinho há menos de 3.5s, permite continuar evoluindo direto
     petStage = Date.now() - petLastAt < 3500 ? Math.min(petStage, 1) : 0;
     petTriggeredThisDrag = false;
-    lastPointerX = e.clientX;
+    lastPointerX = flipX = e.clientX;
   });
 
   faceShell.addEventListener("pointermove", handlePointerMove);
@@ -749,20 +780,27 @@
   faceShell.addEventListener("pointerleave", () => {
     face.setPointer(0, 0, false);
     petActive = false;
+    lastPointerX = null;
   });
 
-  // Acelerômetro no Android antigo -> chacoalhou o celular = tonta (@ @)!
-  let lastShakeAt = 0;
+  // Acelerômetro do celular: um tranco só não basta, precisa chacoalhar de verdade
+  const JOLT = 22; // m/s², já com a gravidade (parado é 9,8)
+  const JOLT_GAP_MS = 90;
+  const JOLTS = 5;
+  const JOLTS_MS = 1600;
+  let jolts = [];
   window.addEventListener("devicemotion", (ev) => {
     const acc = ev.accelerationIncludingGravity;
     if (!acc) return;
     const mag = Math.sqrt(
       (acc.x || 0) ** 2 + (acc.y || 0) ** 2 + (acc.z || 0) ** 2,
     );
-    if (mag > 22 && Date.now() - lastShakeAt > 2500) {
-      lastShakeAt = Date.now();
-      triggerDizzyUniversal();
-    }
+    const now = Date.now();
+    if (mag < JOLT || now < dizzyUntil || now - (jolts.at(-1) ?? 0) < JOLT_GAP_MS) return;
+    jolts = [...jolts.filter((ts) => now - ts < JOLTS_MS), now];
+    if (jolts.length < JOLTS) return;
+    jolts = [];
+    triggerDizzyUniversal();
   });
 
   // Clique principal na carinha da Kiki
