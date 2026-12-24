@@ -1884,6 +1884,7 @@
   const PAGE_FILES = ["/", "/kiki-app.js", "/kiki-face.js", "/kiki-voice-id.js"];
   const UPDATE_CHECK_MS = 30 * 60_000;
   let updateCheckTimer = null;
+  let updateCheckedAt = Date.now();
   let outdated = false;
   let serverVersion = null;
 
@@ -1902,6 +1903,7 @@
   async function checkForUpdate() {
     clearTimeout(updateCheckTimer);
     updateCheckTimer = setTimeout(checkForUpdate, UPDATE_CHECK_MS);
+    updateCheckedAt = Date.now();
     const [loaded, current] = await Promise.all([
       loadedVersion,
       pageVersion("no-store").catch(() => null),
@@ -1930,6 +1932,8 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     reconnectNow();
+    // Com a tela apagada o celular congela os temporizadores, inclusive o desta checagem
+    if (Date.now() - updateCheckedAt > UPDATE_CHECK_MS) checkForUpdate();
     // No celular o login das contas acontece no navegador: ao voltar, mostra como ficou
     if (androidApp && drawer.classList.contains("open")) initIntegrationsStatus();
   });
@@ -2362,6 +2366,7 @@
       document.body.classList.toggle("desktop-expanded", open);
       desktopApi.setExpanded?.(open);
     }
+    if (!open) reloadIfOutdated(); // a troca de versão espera o painel fechar
   }
 
   // Preferências visuais: valem para o botão, para o pedido por voz e ficam salvas no aparelho
