@@ -285,6 +285,8 @@ describe("GoogleCloudTtsProvider (Chirp 3: HD, sanitização de fala e trava men
     expect(resolveChirp3VoiceName("pt-BR-Chirp3-HD-Aoede")).toBe(
       "pt-BR-Chirp3-HD-Aoede",
     );
+    // Outra família de voz teria preço e cota diferentes
+    expect(resolveChirp3VoiceName("pt-BR-Studio-B")).toBe("pt-BR-Chirp3-HD-Sulafat");
   });
 
   it("remove emojis e markdown antes da síntese para a Kiki nunca ler nome de emoji", () => {

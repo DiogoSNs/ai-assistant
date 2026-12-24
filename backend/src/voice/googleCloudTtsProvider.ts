@@ -85,7 +85,8 @@ export const MODE_SPEAKING_RATE: Record<PersonaMode, number> = {
 
 /**
  * Converte nomes curtos (ex.: "Leda") para o ID completo Chirp 3: HD
- * (ex.: "pt-BR-Chirp3-HD-Leda"), aceitando também IDs já completos.
+ * (ex.: "pt-BR-Chirp3-HD-Leda"). IDs completos só valem se forem Chirp 3: HD: outras
+ * famílias de voz têm preço e cota gratuita diferentes, que a trava não cobre.
  */
 export function resolveChirp3VoiceName(
   voice: string,
@@ -93,7 +94,11 @@ export function resolveChirp3VoiceName(
 ): string {
   const trimmed = voice.trim();
   if (!trimmed) return `${languageCode}-Chirp3-HD-${DEFAULT_KIKI_VOICE}`;
-  if (trimmed.includes("-")) return trimmed;
+  if (trimmed.includes("-")) {
+    return /^[a-z]{2,3}-[A-Z]{2}-Chirp3-HD-\w+$/.test(trimmed)
+      ? trimmed
+      : `${languageCode}-Chirp3-HD-${DEFAULT_KIKI_VOICE}`;
+  }
   return `${languageCode}-Chirp3-HD-${trimmed}`;
 }
 
