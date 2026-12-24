@@ -9,6 +9,7 @@
 ### Cérebro & Personalidade Adaptativa
 - **Roteador resiliente de LLMs:** Groq (`openai/gpt-oss-120b` com `reasoning_effort: "low"` e retentativa inteligente) com fallback automático para Google Gemini (`gemini-3.5-flash-lite`) e timeout curto.
 - **5 modos adaptativos de personalidade:** *Descontraída* (padrão), *Séria*, *Criativa*, *Foco* e *Tranquila* — com troca automática pelo contexto ou trava manual por comando de voz.
+- **Gênio próprio:** devolve o tom de quem fala com ela. Xingada, responde à altura, guarda a irritação por alguns turnos e amolece com um pedido de desculpas.
 - **Memória deslizante + memória de longo prazo:** histórico recente das 10 últimas mensagens (preservado entre sonecas) + notas/preferências persistentes locais.
 - **Expressividade facial guiada por escalas emocionais:** 19 humores no protocolo (`neutral`, `happy`, `laughing`, `loving`, `kissy`, `cool`, `curious`, `focused`, `surprised`, `shocked`, `confused`, `embarrassed`, `silly`, `winking`, `sad`, `crying`, `angry`, `furious`, `tired`) com acompanhamento do último humor usado (`lastMood`).
 
@@ -103,7 +104,9 @@ adb reverse tcp:3001 tcp:3001                               # deixa o celular en
 
 ### Ouvir "Kiki" com a tela apagada
 
-Na primeira abertura o app pede microfone, notificações, "aparecer sobre outros apps" e uso da bateria sem restrição. Enquanto ele escuta, uma notificação fixa fica visível, com o botão **Parar de ouvir**. Para encerrar tudo, use **Fechar a Kiki**, no fim do painel: ela só volta a ouvir quando o app for aberto. Depois de reiniciar o celular, abra a Kiki uma vez. O reconhecimento é feito no próprio celular, sem internet. Detalhes no [ADR 009](docs/adrs/009-escuta-no-celular.md).
+Na primeira abertura o app pede microfone, notificações, "aparecer sobre outros apps" e uso da bateria sem restrição. Enquanto ele escuta, uma notificação fixa fica visível, com o botão **Parar de ouvir**. Para encerrar tudo, use **Fechar a Kiki**, no fim do painel: ela só volta a ouvir quando o app for aberto. Depois de reiniciar o celular ou atualizar o app, ela aparece por um instante, volta a ouvir e se recolhe; em aparelhos realme e parecidos, isso exige liberar a **Inicialização automática** do app nos ajustes do celular. O reconhecimento é feito no próprio celular, sem internet. Detalhes no [ADR 009](docs/adrs/009-escuta-no-celular.md).
+
+Dá para fazer o pedido junto com o nome ("Kiki, que horas são?"). Se o celular e o PC ouvirem ao mesmo tempo, só o primeiro responde. Em **Aparência**, dá para esconder o **Botão de microfone** (a conversa fica só por voz) e manter a **Tela sempre ligada**; as escolhas ficam guardadas.
 
 ### Luz do quarto por Bluetooth
 

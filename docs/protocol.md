@@ -40,7 +40,7 @@ Todas as mensagens JSON devem conter `type`.
 | `ping` | `ts?: number` | Mantém conexão ativa; servidor responde `pong`. |
 | `wake` | — | Acorda o assistente de `sleeping` para `standby`. |
 | `sleep` | `reason?: "user_command" \| "idle_timeout" \| "manual"` | Coloca o assistente em `sleeping`. |
-| `wake_word` | `keyword?: string` | Sinaliza detecção da palavra-chave em `standby` → transita para `listening`. |
+| `wake_word` | `keyword?: string` | Sinaliza detecção da palavra-chave em `standby` → transita para `listening`. Com `keyword: "kiki"`, se outro aparelho já estiver conversando, devolve `state` em `standby` com `reason: "answered_elsewhere"`. |
 | `speech_start` | — | Sinaliza que o usuário começou a falar durante `listening` (cancela o timer de 5s para não cortar frases longas). |
 | `listen_stop` | `reason?: "speech_end" \| "follow_up_timeout" \| "manual"` | Encerra escuta (`follow_up_timeout` volta para `standby`). |
 | `user_text` | `text: string` | Envia entrada textual (usado nos testes, CLI, fallback ou frase completa capturada com wake word). |
@@ -64,6 +64,7 @@ Todas as mensagens JSON devem conter `type`.
 | `assistant_text` | `text: string`, `mood`, `mode?`, `modeLocked?`, `activity?` | Resposta textual do assistente (com emoção e modo associados). |
 | `assistant_audio` | `audioBase64: string`, `mimeType: string`, `voice: string` | Áudio sintetizado (TTS) da resposta para reprodução no dispositivo. |
 | `light_command` | `requestId: string`, `on: boolean` | Pede ao cliente com `lightControl` para ligar ou desligar a luz do quarto por Bluetooth. |
+| `ui_config` | `frameMode?`, `visualMode?`, `subtitles?: boolean`, `talkButton?: boolean` | Muda a aparência a pedido do usuário. `talkButton` mostra ou esconde o botão de microfone do celular. |
 | `error` | `code: string`, `message: string` | Erro estruturado (ex.: `INVALID_MESSAGE`, `INVALID_TRANSITION`, `STT_ERROR`, `TTS_ERROR`). |
 
 ---
