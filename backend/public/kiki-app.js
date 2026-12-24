@@ -311,10 +311,28 @@
   // Utilitários de UI, Legendas e Wake Lock
   // =========================================================================
 
+  const REPLY_TIMEOUT_MS = 6000;
+  const MAX_UPLOAD_MS = 30_000;
+  const CONVERSATION_MESSAGES = new Set(["user_audio", "user_text", "listen_stop", "interrupt"]);
+  let replyTimer = null;
+
   function sendWs(payload) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
-    }
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify(payload));
+    if (!CONVERSATION_MESSAGES.has(payload.type)) return;
+    // O ping sempre tem resposta: o silêncio mostra que a conexão morreu no meio da conversa
+    ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+    expectReply(ws, Date.now());
+  }
+
+  function expectReply(socket, sentAt) {
+    clearTimeout(replyTimer);
+    replyTimer = setTimeout(() => {
+      if (ws !== socket || wsLastMessageAt >= sentAt) return;
+      const uploading = socket.bufferedAmount > 0 && Date.now() - sentAt < MAX_UPLOAD_MS;
+      if (uploading) expectReply(socket, sentAt);
+      else dropConnection();
+    }, REPLY_TIMEOUT_MS);
   }
 
   /** Tempo de leitura confortável: entre 4 e 20 segundos conforme o tamanho do texto. */
@@ -1801,6 +1819,10 @@
       const shRes = await fetch("/api/smart-home/state");
       const sh = await shRes.json();
       const count = sh.smartHome?.devices?.length || 0;
+      const scenes = sh.smartHome?.scenes || [];
+      sceneBtns.forEach((btn) => {
+        btn.hidden = !scenes.includes(btn.dataset.scene);
+      });
       const isRealHa = sh.smartHome?.provider === "home-assistant" && sh.smartHome?.connected;
       if (isRealHa) {
         setConnBadge(badgeHome, "ok", "Online");
@@ -1912,12 +1934,29 @@
     if (androidApp && drawer.classList.contains("open")) initIntegrationsStatus();
   });
 
+  /** O servidor esquece a localização quando a conexão cai: a página manda de novo ao voltar. */
+  let sharedLocation = null;
+
   function flushPendingTexts() {
     if (pendingTexts.length === 0) return;
     const text = pendingTexts.join("\n");
     pendingTexts = [];
     if (currentState === "sleeping") sendWs({ type: "wake" });
     sendWs({ type: "user_text", text });
+  }
+
+  /** A conexão caiu: o servidor já esqueceu a conversa, então solta o microfone e volta ao repouso. */
+  function endLostConversation() {
+    releaseMediaStreamOnly();
+    if (currentState === "standby" || currentState === "sleeping") return;
+    showNotice("A conexão caiu. Me chama de novo?", 5000);
+    stopFollowUpTracking();
+    stopAudioPlayback();
+    currentState = "standby";
+    face.setState("standby", "neutral");
+    updateControlsState();
+    updateSpotifyDucking("standby");
+    followWakeMode("standby");
   }
 
   function connectWs() {
@@ -1935,7 +1974,7 @@
       // Keepalive a cada 30s para evitar quedas silenciosas de WebSocket na nuvem/Wi-Fi
       wsPingTimer = setInterval(() => {
         if (Date.now() - wsLastMessageAt > 75_000) {
-          ws.close(); // o Wi-Fi caiu sem avisar: duas respostas de ping perdidas
+          dropConnection(); // o Wi-Fi caiu sem avisar: duas respostas de ping perdidas
           return;
         }
         sendWs({ type: "ping", ts: Date.now() });
@@ -1998,6 +2037,7 @@
           } else {
             cancelSleepBlackout();
           }
+          if (sharedLocation) sendWs({ type: "set_location", ...sharedLocation });
           flushPendingTexts();
           if (Date.now() < wakePendingUntil) callKiki();
           // Publicar derruba as conexões: logo depois de voltar é a hora mais provável de haver novidade
@@ -2154,7 +2194,10 @@
           break;
 
         case "error":
-          showNotice(`Aviso: ${msg.message}`, 4000);
+          // Estas duas ela mesma explica, falando
+          if (msg.code !== "STT_ERROR" && msg.code !== "LLM_ERROR") {
+            showNotice(`Aviso: ${msg.message}`, 4000);
+          }
           if (msg.code === "TTS_ERROR" && lastAssistantText) {
             speakBrowserFallback(lastAssistantText);
           }
@@ -2164,15 +2207,28 @@
 
     ws.onclose = () => {
       if (ws !== socket) return; // já existe uma conexão mais nova
-      clearInterval(wsPingTimer);
-      wsPingTimer = null;
-      setCloudConnectedUi(false);
-      lblStatus.textContent = "Reconectando...";
-      stopPassiveWakeWord();
-      stopRecording(true);
       if (!opened) reloadIfPinExpired();
-      scheduleReconnect();
+      connectionLost();
     };
+  }
+
+  /** Abandona uma conexão morta. O navegador levaria muito tempo para avisar que ela fechou. */
+  function dropConnection() {
+    const dead = ws;
+    ws = null;
+    dead?.close();
+    connectionLost();
+  }
+
+  function connectionLost() {
+    clearInterval(wsPingTimer);
+    wsPingTimer = null;
+    clearTimeout(replyTimer);
+    setCloudConnectedUi(false);
+    lblStatus.textContent = "Reconectando...";
+    stopPassiveWakeWord();
+    endLostConversation();
+    scheduleReconnect();
   }
 
   // =========================================================================
@@ -2209,8 +2265,7 @@
       return;
     }
     if (currentState === "standby") {
-      hideMochiGif();
-      sendWs({ type: "wake_word", keyword });
+      callUntilAnswered(keyword);
       return;
     }
     if (currentState === "speaking" || currentState === "thinking") {
@@ -2233,7 +2288,7 @@
     hideMochiGif();
     cancelSleepBlackout();
     face.setState("listening", "curious");
-    sendWs({ type: "wake_word", keyword: "kiki" });
+    sendWs({ type: "wake_word", keyword: wakeKeyword });
   }
 
   /** Pediram para ela parar de falar. */
@@ -2243,8 +2298,9 @@
     sendWs({ type: "interrupt" });
   }
 
-  // Chamado do app Android: a página pode estar sem conexão depois de muito tempo com a tela apagada
+  const WAKE_PATIENCE_MS = 15_000;
   let wakePendingUntil = 0;
+  let wakeKeyword = "kiki";
   let wakeCheckTimer = null;
   /** "Kiki, acende a luz" dito de uma vez: o app já gravou o pedido (WAV em base64). */
   let wakeCommand = null;
@@ -2256,21 +2312,38 @@
     sendUserAudio(Uint8Array.from(atob(command.audio), (char) => char.charCodeAt(0)), "audio/wav");
     return true;
   }
+
+  /** Chama a Kiki e insiste: a conexão pode ter morrido parada, sem o aparelho perceber. */
+  function callUntilAnswered(keyword = "kiki") {
+    wakeKeyword = keyword;
+    wakePendingUntil = Date.now() + WAKE_PATIENCE_MS; // sem conexão, o "welcome" atende o chamado
+    callKiki();
+    clearTimeout(wakeCheckTimer);
+    wakeCheckTimer = setTimeout(() => {
+      if (currentState !== "standby" && currentState !== "sleeping") return;
+      clearTimeout(wsReconnectTimer);
+      ws?.close();
+      connectWs();
+      wakeCheckTimer = setTimeout(giveUpCalling, wakePendingUntil - Date.now());
+    }, 2500);
+  }
+
+  /** Ninguém respondeu: desfaz o rosto de quem está ouvindo e volta a escutar "Kiki". */
+  function giveUpCalling() {
+    if (currentState !== "standby" && currentState !== "sleeping") return;
+    wakePendingUntil = 0;
+    wakeCommand = null;
+    face.setState(currentState, "neutral");
+    followWakeMode(currentState);
+    showNotice("Sem conexão agora. Me chama de novo daqui a pouco.", 5000);
+  }
+
   if (androidWake) {
     window.kikiInterruptWord = interruptKiki;
     window.kikiWakeWord = () => {
       const audio = androidWake.takeCommand?.();
-      wakeCommand = audio ? { audio, validUntil: wakePendingUntil } : null;
-      callKiki();
-      clearTimeout(wakeCheckTimer);
-      wakeCheckTimer = setTimeout(() => {
-        if (currentState !== "standby" && currentState !== "sleeping") return;
-        // O celular não avisa quando a conexão morreu parada: sem resposta, abre outra
-        clearTimeout(wsReconnectTimer);
-        if (Date.now() >= wakePendingUntil) return;
-        ws?.close();
-        connectWs();
-      }, 2500);
+      wakeCommand = audio ? { audio, validUntil: Date.now() + WAKE_PATIENCE_MS } : null;
+      callUntilAnswered();
       return true;
     };
   }
@@ -2588,7 +2661,7 @@
       desktopApi.openContextMenu?.();
     });
 
-    desktopApi.onWakeWord?.(callKiki);
+    desktopApi.onWakeWord?.(() => callUntilAnswered());
     desktopApi.onInterruptWord?.(interruptKiki);
 
     desktopApi.onHotkey?.(() => talkOrInterrupt("hotkey"));
@@ -2605,6 +2678,8 @@
         lblPassive.textContent = "carregando voz offline...";
       } else if (payload.status === "missing_model") {
         lblPassive.textContent = "use Alt+K (modelo pendente)";
+      } else if (payload.status === "error") {
+        lblPassive.textContent = "sem microfone (use Alt+K)";
       }
     });
   }
@@ -2660,7 +2735,8 @@
   btnListen.addEventListener("click", () => {
     recognitionBlocked = false;
     hideMochiGif();
-    sendWs({ type: "wake_word", keyword: "panel_button" });
+    if (currentState === "standby") callUntilAnswered("panel_button");
+    else sendWs({ type: "wake_word", keyword: "panel_button" });
   });
   btnInterrupt.addEventListener("click", () => {
     stopAudioPlayback();
@@ -2740,16 +2816,17 @@
 
   btnToggleSubtitles.addEventListener("click", () => setSubtitles(!subtitlesEnabled));
 
+  $("row-gps").hidden = androidApp; // o app do celular não pede a permissão de localização
   btnLocation.addEventListener("click", () => {
     if (!("geolocation" in navigator)) return;
     btnLocation.textContent = "Buscando...";
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        sendWs({
-          type: "set_location",
+        sharedLocation = {
           latitude: Number(pos.coords.latitude.toFixed(4)),
           longitude: Number(pos.coords.longitude.toFixed(4)),
-        });
+        };
+        sendWs({ type: "set_location", ...sharedLocation });
         btnLocation.textContent = "Ativo";
         btnLocation.classList.remove("active");
         btnLocation.classList.add("connected");

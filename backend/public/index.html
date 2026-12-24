@@ -769,6 +769,7 @@
       transition: background 0.15s ease;
     }
 
+    .mini-btn[hidden] { display: none; }
     .mini-btn:hover { background: rgba(255, 255, 255, 0.14); }
     .mini-btn.active { background: #ffffff; color: #000000; border-color: #ffffff; }
     .mini-btn.connected {
@@ -1240,7 +1241,7 @@
           </div>
           <a id="btn-google-faculdade-link" href="/auth/google/start?account=faculdade" class="mini-btn">Conectar</a>
         </div>
-        <div class="row">
+        <div class="row" id="row-gps">
           <div class="row-info">
             <div class="row-title-line">
               <span class="row-title">Clima por GPS</span>
@@ -1265,6 +1266,7 @@
         </div>
         <div class="scene-row">
           <button class="mini-btn scene-btn" data-scene="dormir" type="button">Dormir</button>
+          <button class="mini-btn scene-btn" data-scene="cheguei" type="button">Cheguei</button>
           <button class="mini-btn scene-btn" data-scene="foco" type="button">Foco</button>
           <button class="mini-btn scene-btn" data-scene="relaxar" type="button">Relaxar</button>
           <button class="mini-btn scene-btn" data-scene="cinema" type="button">Cinema</button>
