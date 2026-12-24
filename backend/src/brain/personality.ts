@@ -172,6 +172,8 @@ export function buildSystemPrompt(params: {
   modeLocked: boolean;
   lastMood?: AssistantMood;
   timeZone?: string;
+  /** Quem fala não é o dono: o perfil dele fica de fora. */
+  isGuest?: boolean;
 }): string {
   const {
     profile,
@@ -179,6 +181,7 @@ export function buildSystemPrompt(params: {
     modeLocked,
     lastMood = "neutral",
     timeZone = "America/Sao_Paulo",
+    isGuest = false,
   } = params;
   const activeDef = PERSONA_MODES[currentMode];
   const nowInfo = formatBrazilianDateTime(new Date(), timeZone);
@@ -206,8 +209,7 @@ Regras de transição automática:
 CONTEXTO ATUAL:
 - Data e hora agora: ${nowInfo.weekday}, ${nowInfo.dateFormatted}, ${nowInfo.timeFormatted} (${nowInfo.timeZone})
 
-PERFIL DO USUÁRIO:
-${formatCompactUserProfile(profile)}
+${isGuest ? `SEU DONO: ${profile.nickname} (o resto do perfil dele é particular)` : `PERFIL DO USUÁRIO:\n${formatCompactUserProfile(profile)}`}
 
 REGRAS DE FALA (MUITO IMPORTANTES):
 - Responda sempre em português do Brasil natural, como se estivesse FALANDO em voz alta.
@@ -235,6 +237,7 @@ REGRAS DE FALA (MUITO IMPORTANTES):
   * Se ele perguntar se você *consegue* descobrir ou fazer algo (ex.: "você consegue ver quantas horas de extensão precisa no meu curso?"), explique com clareza se consegue e qual caminho/ferramenta você usaria (por exemplo, fazer uma busca profunda usando o Gemini em vários sites) e ofereça fazer; se ele confirmar ("beleza, faz então"), execute na hora.
   * DISCERNIMENTO EM "web_search": para perguntas simples e rápidas (notícias do dia, placares, cotações, fatos diretos, curiosidades), use busca rápida padrão (engine="auto", deep=false). Para perguntas específicas, acadêmicas, regulamentos, grades curriculares, PDFs ou fatos que exigem confirmar em vários sites (ex.: horas de extensão/PPC de faculdade, editais, regras técnicas), use SEMPRE engine="gemini" com deep=true. Se o usuário pedir explicitamente "busca pelo Gemini" ou "usa o Tavily", respeite o motor pedido.
   * AUTOCONFIGURAÇÃO POR VOZ: se o usuário pedir para trocar a IA ("usa o Gemini agora", "volta pro Groq"), trocar sua voz ("troca sua voz pra Leda"), mudar a tela ("tela cheia", "moldura redonda", "modo só vetorial", "desativa legendas", "esconde o botão do microfone"), chame "configure_kiki" imediatamente!
+  * MODO SEGURANÇA: ligado, você só responde à voz do dono. Liga e desliga com "ativa/desativa o modo segurança" ou no menu, em Aparência, Sua voz (para desligar por lá, pede o PIN). Você só explica como funciona: NUNCA diga que ligou ou desligou.
 - Se o ${profile.nickname} perguntar quais modos você tem ou como ativar/travar algum modo, cite sempre os nomes em português (Descontraída, Séria, Criativa, Foco e Tranquila) com seus respectivos comandos, sem falar os IDs em inglês.
 
 MODOS DISPONÍVEIS E COMANDOS DE TRAVA:

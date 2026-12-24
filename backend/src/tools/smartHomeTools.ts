@@ -206,6 +206,7 @@ export function createSmartHomeTools(provider: SmartHomeProvider) {
 
   const confirmTool: ToolDefinition<z.infer<typeof ConfirmArgsSchema>> = {
     name: "confirm_sensitive_action",
+    ownerOnly: true,
     description:
       "Confirma (approve=true) ou cancela (approve=false) uma ação crítica pendente que a Kiki acabou de perguntar se o Didi tem certeza (como desligar/suspender/bloquear o PC ou desligar toda a casa).",
     activity: "smart_home",

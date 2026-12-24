@@ -54,6 +54,17 @@ const MAX_FAILURES_PER_CLIENT = 5;
 const MAX_FAILURES_GLOBAL = 50;
 const GLOBAL_KEY = "*";
 
+export interface PinLimits {
+  windowMs: number;
+  maxPerClient: number;
+}
+const LOGIN_LIMITS: PinLimits = { windowMs: WINDOW_MS, maxPerClient: MAX_FAILURES_PER_CLIENT };
+/**
+ * PIN do modo segurança: quem digita já entrou na Kiki. Errar custa um minuto, para uma
+ * visita mexendo no menu não deixar o dono sem o PIN por muito tempo.
+ */
+export const SAFE_MODE_LIMITS: PinLimits = { windowMs: 60_000, maxPerClient: 10 };
+
 /** Agrupa IPv6 por /64, já que um único aparelho controla o bloco inteiro. */
 export function normalizeClientKey(ip: string | null | undefined): string {
   const clean = ip?.trim();
@@ -65,7 +76,10 @@ export function normalizeClientKey(ip: string | null | undefined): string {
 export class PinRateLimiter implements PinGuard {
   private memory: AttemptMap = {};
 
-  constructor(private readonly store?: AttemptStore) {}
+  constructor(
+    private readonly store?: AttemptStore,
+    private readonly limits: PinLimits = LOGIN_LIMITS,
+  ) {}
 
   public retryAfter(client: string): number {
     const now = Date.now();
@@ -86,7 +100,7 @@ export class PinRateLimiter implements PinGuard {
 
     const known = attempts[client]?.seen.includes(print) ?? false;
     if (known) return;
-    this.count(attempts, client, print, MAX_FAILURES_PER_CLIENT, now);
+    this.count(attempts, client, print, this.limits.maxPerClient, now);
     this.count(attempts, GLOBAL_KEY, `${client}|${print}`, MAX_FAILURES_GLOBAL, now);
     this.save(attempts);
   }
@@ -111,7 +125,7 @@ export class PinRateLimiter implements PinGuard {
       blockedUntil: 0,
     });
     record.seen.push(print);
-    if (record.seen.length >= max) record.blockedUntil = now + WINDOW_MS;
+    if (record.seen.length >= max) record.blockedUntil = now + this.limits.windowMs;
   }
 
   /** Carrega já descartando janelas vencidas (mantém o armazenamento pequeno). */
@@ -119,7 +133,7 @@ export class PinRateLimiter implements PinGuard {
     const raw = this.store ? this.store.load() : this.memory;
     return Object.fromEntries(
       Object.entries(raw).filter(([, r]) =>
-        r.blockedUntil > 0 ? r.blockedUntil > now : now - r.windowStart < WINDOW_MS,
+        r.blockedUntil > 0 ? r.blockedUntil > now : now - r.windowStart < this.limits.windowMs,
       ),
     );
   }

@@ -107,6 +107,7 @@ export function createLongTermMemoryTools(
 ) {
   const rememberTool: ToolDefinition<z.infer<typeof RememberArgsSchema>> = {
     name: "remember_note",
+    ownerOnly: true,
     description:
       "Salva uma informação ou lembrete na memória de longo prazo da Kiki (persiste mesmo depois que o servidor reiniciar). Use quando o Didi disser 'lembra que...', 'anota aí...' ou 'guarda essa informação'.",
     jsonSchema: {
@@ -160,6 +161,7 @@ export function createLongTermMemoryTools(
 
   const recallTool: ToolDefinition<z.infer<typeof RecallArgsSchema>> = {
     name: "recall_notes",
+    ownerOnly: true,
     description:
       "Consulta fatos e lembretes salvos na memória de longo prazo da Kiki. Use quando o Didi perguntar 'o que eu pedi pra você lembrar?', 'quando é minha prova?' ou sobre algo que ele pediu para anotar antes.",
     jsonSchema: {
@@ -209,6 +211,7 @@ export function createLongTermMemoryTools(
 
   const forgetTool: ToolDefinition<z.infer<typeof ForgetArgsSchema>> = {
     name: "forget_note",
+    ownerOnly: true,
     description:
       "Apaga um lembrete salvo anteriormente na memória de longo prazo da Kiki usando o ID ou uma palavra-chave. Apaga um por vez: se mais de um combinar, devolve a lista para você perguntar qual.",
     jsonSchema: {

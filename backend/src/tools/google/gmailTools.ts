@@ -105,6 +105,7 @@ export function createGmailReadTool(
 ): ToolDefinition<z.infer<typeof ListEmailsArgsSchema>> {
   return {
     name: "list_recent_emails",
+    ownerOnly: true,
     description:
       "Lê e busca e-mails recentes do Gmail (somente leitura, para resumir os importantes). Suporta conta 'pessoal', 'faculdade' ou 'todas'.",
     activity: "reading_email",

@@ -12,11 +12,14 @@ import {
   type PersonaMode,
   type ServerMessage,
   type Speaker,
+  type VoiceMode,
 } from "../protocol/messages.js";
 import { ConfirmationManager } from "../tools/confirmationManager.js";
 import type { DeviceLocation } from "../tools/types.js";
-import type { PreferenceStore } from "./preferences.js";
-import type { ReminderService } from "./reminders.js";
+import type { PinCheck } from "../security/pinAuth.js";
+import { AllSttFailedError } from "../voice/sttChain.js";
+import { createMemoryPreferences, type PreferenceStore } from "./preferences.js";
+import type { ReminderService, ReminderSubscriber } from "./reminders.js";
 import {
   DEFAULT_KIKI_VOICE,
   KIKI_VOICES,
@@ -24,6 +27,7 @@ import {
   type TTSProvider,
 } from "../voice/types.js";
 import { pickGoodbye } from "./goodbyes.js";
+import { OwnerTrust, SAFE_MODE_LINES, detectSafeModeCommand, type FixedLine } from "./voiceMode.js";
 
 /** Configurações de temporização da sessão de conversa. */
 export interface SessionConfig {
@@ -46,6 +50,10 @@ const LISTENING_WATCHDOG_MS = 60_000;
 
 /** Quanto esperar pela conferência de voz depois que a transcrição ficou pronta. */
 const SPEAKER_WAIT_MS = 1_500;
+/** No modo segurança a dúvida vira recusa: vale esperar o aparelho terminar de se preparar. */
+const SPEAKER_WAIT_SAFE_MS = 6_000;
+/** Uma TV que fica chamando "Kiki" ouve a recusa uma vez, não a cada chamado. */
+const STRANGER_REPLY_GAP_MS = 60_000;
 /** Folga + tempo por caractere para o áudio tocar antes de desistir do `playback_end`. */
 const PLAYBACK_WATCHDOG_BASE_MS = 15_000;
 const PLAYBACK_WATCHDOG_PER_CHAR_MS = 120;
@@ -106,6 +114,8 @@ export interface AssistantSessionOptions {
   preferences?: PreferenceStore;
   /** Outro aparelho já está conversando: quem ouviu "Kiki" depois dele fica quieto. */
   isBusyElsewhere?: () => boolean;
+  /** Confere o PIN que desliga o modo segurança. Sem PIN configurado, desligar é livre. */
+  verifyPin?: (pin: string) => Promise<PinCheck>;
 }
 
 /**
@@ -133,8 +143,16 @@ export class AssistantSession {
   private readonly stt?: STTProvider;
   private readonly tts?: TTSProvider;
   private readonly reminders?: ReminderService;
-  private readonly preferences?: PreferenceStore;
+  private readonly preferences: PreferenceStore;
+  private readonly verifyPin?: (pin: string) => Promise<PinCheck>;
+  private readonly ownerTrust = new OwnerTrust();
+  private voiceTaught = false;
+  private askedToRepeat = false;
+  private strangerAnsweredAt = -Infinity;
   private readonly isBusyElsewhere: () => boolean;
+  private reminderSubscriber: ReminderSubscriber | null = null;
+  /** Turno do lembrete que está sendo avisado e ainda não terminou de tocar. */
+  private unheardAlertTurn: number | null = null;
   private unsubscribeReminders: (() => void) | null = null;
   private readonly emit: (message: ServerMessage) => void;
 
@@ -148,7 +166,8 @@ export class AssistantSession {
   /** Identificador monotônico do turno ativo (evita corridas entre comandos/barge-in). */
   private activeTurnId = 0;
   private pendingSleepAfterPlayback = false;
-  private pendingStandbyAfterPlayback = false;
+  /** Motivo para voltar ao repouso ao fim da fala, em vez de ouvir a continuação. */
+  private standbyAfterPlayback: string | null = null;
   private disposed = false;
 
   constructor(
@@ -167,7 +186,8 @@ export class AssistantSession {
       "defaultVoice" in options ||
       "reminders" in options ||
       "preferences" in options ||
-      "isBusyElsewhere" in options;
+      "isBusyElsewhere" in options ||
+      "verifyPin" in options;
 
     const opts = isOptionsObject
       ? (options as AssistantSessionOptions)
@@ -182,9 +202,11 @@ export class AssistantSession {
     this.stt = opts.stt;
     this.tts = opts.tts;
     this.reminders = opts.reminders;
-    this.preferences = opts.preferences;
+    this.preferences = opts.preferences ?? createMemoryPreferences();
+    this.verifyPin = opts.verifyPin;
     this.isBusyElsewhere = opts.isBusyElsewhere ?? (() => false);
-    const savedVoice = this.preferences?.load().voice;
+    const { voice: savedVoice, aiProvider } = this.preferences.load();
+    if (aiProvider) this.aiProviderPreference = aiProvider;
     this.voice =
       KIKI_VOICES.find((v) => v.id === savedVoice)?.id ??
       opts.defaultVoice ??
@@ -220,6 +242,7 @@ export class AssistantSession {
           mood: this.mood,
           voice: this.voice,
           availableVoices: KIKI_VOICES,
+          voiceMode: this.voiceMode,
           config: {
             followUpWindowMs: this.config.followUpWindowMs,
             standbyTimeoutMs: this.config.standbyTimeoutMs,
@@ -257,6 +280,7 @@ export class AssistantSession {
           this.enterStandby("answered_elsewhere");
           return;
         }
+        this.askedToRepeat = false;
         if (this.state === "sleeping") {
           if (this.alwaysStandby) {
             this.enterListening(false, "wake_word");
@@ -326,6 +350,14 @@ export class AssistantSession {
         if (this.voiceCheck?.id === message.voiceCheck) this.voiceCheck.resolve(message.who);
         return;
 
+      case "voice_id_status":
+        this.voiceTaught = message.taught;
+        return;
+
+      case "set_voice_mode":
+        await this.changeVoiceMode(message.mode, message.pin);
+        return;
+
       case "pc_command_result":
       case "light_command_result":
         return;
@@ -337,15 +369,51 @@ export class AssistantSession {
     return ["listening", "thinking", "speaking"].includes(this.state);
   }
 
+  private get voiceMode(): VoiceMode {
+    return this.preferences.load().voiceModes?.[this.deviceId ?? ""] ?? "off";
+  }
+
+  private saveVoiceMode(mode: VoiceMode): void {
+    const saved = this.preferences.load();
+    this.preferences.save({
+      ...saved,
+      voiceModes: { ...saved.voiceModes, [this.deviceId ?? ""]: mode },
+    });
+    this.askedToRepeat = false;
+    this.strangerAnsweredAt = -Infinity;
+    this.emit({ type: "voice_mode", mode });
+  }
+
+  /** Troca pedida pelo menu. Quem está no aparelho pode ser qualquer um, então sair exige o PIN. */
+  private async changeVoiceMode(mode: VoiceMode, pin = ""): Promise<void> {
+    const refuse = (error: string) => this.emit({ type: "voice_mode", mode: this.voiceMode, error });
+    if (mode !== "off" && !this.voiceTaught) {
+      refuse("Ensine sua voz primeiro.");
+      return;
+    }
+    if (this.voiceMode === "owner_only" && mode !== "owner_only" && this.verifyPin) {
+      const check = await this.verifyPin(pin);
+      if (!check.ok) {
+        refuse(
+          check.retryAfter > 0
+            ? `Muitas tentativas. Espere ${Math.ceil(check.retryAfter / 60)} min ou peça com a sua voz.`
+            : "PIN incorreto.",
+        );
+        return;
+      }
+    }
+    this.saveVoiceMode(mode);
+  }
+
   private restoreVolume(deviceId: string): void {
-    const saved = this.preferences?.load().volumes?.[deviceId];
+    const saved = this.preferences.load().volumes?.[deviceId];
     if (saved === undefined || saved === this.volumePercent) return;
     this.volumePercent = saved;
     this.emit({ type: "set_volume", volumePercent: saved });
   }
 
   private saveVolume(volumePercent: number): void {
-    if (!this.preferences || !this.deviceId) return;
+    if (!this.deviceId) return;
     const saved = this.preferences.load();
     this.preferences.save({
       ...saved,
@@ -362,7 +430,12 @@ export class AssistantSession {
     mimeType: string,
     voiceCheckId?: number,
   ): Promise<void> {
-    const speakerCheck = voiceCheckId === undefined ? undefined : this.expectSpeaker(voiceCheckId);
+    const speakerCheck =
+      this.voiceMode === "off"
+        ? undefined
+        : voiceCheckId === undefined
+          ? Promise.resolve<Speaker>("unsure") // o aparelho ainda não consegue conferir
+          : this.expectSpeaker(voiceCheckId);
     if (this.state === "sleeping") {
       this.emit({
         type: "error",
@@ -447,7 +520,8 @@ export class AssistantSession {
     if (!check) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLate = new Promise<Speaker>((resolve) => {
-      timer = setTimeout(() => resolve("unsure"), SPEAKER_WAIT_MS);
+      const waitMs = this.voiceMode === "owner_only" ? SPEAKER_WAIT_SAFE_MS : SPEAKER_WAIT_MS;
+      timer = setTimeout(() => resolve("unsure"), waitMs);
     });
     try {
       return await Promise.race([check, tooLate]);
@@ -463,7 +537,7 @@ export class AssistantSession {
   private async handleUserText(
     text: string,
     inheritedTurnId?: number,
-    speaker?: Speaker,
+    heard?: Speaker,
   ): Promise<void> {
     if (this.state === "sleeping") {
       this.emit({
@@ -476,11 +550,34 @@ export class AssistantSession {
 
     this.clearTimers();
     this.pendingSleepAfterPlayback = false;
-    this.pendingStandbyAfterPlayback = false;
+    this.standbyAfterPlayback = null;
     const turnId = inheritedTurnId ?? ++this.activeTurnId;
     if (inheritedTurnId === undefined) {
       this.cancelActiveWork();
     }
+
+    const mode = this.voiceMode;
+    const speaker = mode === "off" ? undefined : this.ownerTrust.settle(heard);
+    const safeModeCommand = detectSafeModeCommand(text);
+    if (safeModeCommand === "on") {
+      await this.turnSafeModeOn(speaker, turnId);
+      return;
+    }
+    if (safeModeCommand === "off" && mode !== "owner_only") {
+      await this.say(SAFE_MODE_LINES.alreadyOff, turnId);
+      return;
+    }
+    // Para desligar não basta a conversa ter começado com ele: esta fala precisa ser dele
+    if (safeModeCommand === "off" && heard === "owner") {
+      this.saveVoiceMode("off");
+      await this.say(SAFE_MODE_LINES.off, turnId);
+      return;
+    }
+    if (mode === "owner_only" && (speaker !== "owner" || safeModeCommand === "off")) {
+      await this.refuseStranger(heard, turnId, safeModeCommand === "off");
+      return;
+    }
+    this.askedToRepeat = false;
 
     // Comando explícito de descanso encerra a conversa e vai para 'sleeping'
     if (isSleepCommand(text)) {
@@ -572,6 +669,7 @@ export class AssistantSession {
             };
           }
           this.aiProviderPreference = provider;
+          this.preferences.save({ ...this.preferences.load(), aiProvider: provider });
           const activeOrder =
             provider === "auto"
               ? available
@@ -598,7 +696,7 @@ export class AssistantSession {
             };
           }
           this.voice = matched.id;
-          this.preferences?.save({ ...this.preferences.load(), voice: matched.id });
+          this.preferences.save({ ...this.preferences.load(), voice: matched.id });
           return {
             ok: true,
             voice: matched.id,
@@ -635,7 +733,7 @@ export class AssistantSession {
       const shouldSkipFollowUp = turn.toolsUsed.some((name) =>
         SKIP_FOLLOW_UP_TOOLS.has(name),
       );
-      this.pendingStandbyAfterPlayback = shouldSkipFollowUp;
+      this.standbyAfterPlayback = shouldSkipFollowUp ? "music_started" : null;
 
       // 4. Se o cliente suporta áudio, gera MP3 e aguarda 'playback_end' antes de abrir os 5s (ou ir para standby)
       if (this.audioEnabled) {
@@ -644,12 +742,7 @@ export class AssistantSession {
       }
 
       // Sem áudio (CLI de texto ou nenhum TTS configurado): vai direto para standby após música ou abre janela de 5s
-      if (this.pendingStandbyAfterPlayback) {
-        this.pendingStandbyAfterPlayback = false;
-        this.enterStandby("music_started");
-        return;
-      }
-      this.enterListening(true, "follow_up_window");
+      this.finishSpeaking();
     } catch (err) {
       if (this.isTurnStale(turnId) || controller.signal.aborted) return;
       const message =
@@ -672,6 +765,66 @@ export class AssistantSession {
         this.activeAbortController = null;
       }
     }
+  }
+
+  private async turnSafeModeOn(speaker: Speaker | undefined, turnId: number): Promise<void> {
+    if (this.voiceMode === "owner_only") {
+      if (speaker === "owner") await this.say(SAFE_MODE_LINES.alreadyOn, turnId);
+      else await this.refuseStranger(speaker, turnId);
+    } else if (!this.voiceTaught) {
+      await this.say(SAFE_MODE_LINES.notTaught, turnId);
+    } else if (speaker === "other") {
+      await this.say(SAFE_MODE_LINES.onlyOwner, turnId);
+    } else {
+      this.saveVoiceMode("owner_only");
+      this.ownerTrust.grant(); // o aparelho pode levar alguns segundos para começar a conferir
+      await this.say(SAFE_MODE_LINES.on, turnId);
+    }
+  }
+
+  /** Modo segurança: não era o dono, ou não deu para saber. `heard` vazio = texto digitado. */
+  private async refuseStranger(
+    heard: Speaker | undefined,
+    turnId: number,
+    wantsOff = false,
+  ): Promise<void> {
+    // Outra página deste aparelho pode ter ligado o modo: esta precisa mostrar o campo do PIN
+    this.emit({ type: "voice_mode", mode: this.voiceMode });
+    if (!heard) {
+      await this.say(SAFE_MODE_LINES.typed, turnId, "not_owner");
+      return;
+    }
+    // Pode ser ele rouco ou longe: quem quer desligar sempre ouve a saída
+    if (heard === "other" && !wantsOff) {
+      const now = Date.now();
+      if (now - this.strangerAnsweredAt < STRANGER_REPLY_GAP_MS) {
+        this.enterStandby("not_owner");
+        return;
+      }
+      this.strangerAnsweredAt = now;
+      await this.say(SAFE_MODE_LINES.stranger, turnId, "not_owner");
+      return;
+    }
+    this.askedToRepeat = heard === "unsure" && !this.askedToRepeat;
+    if (this.askedToRepeat) await this.say(SAFE_MODE_LINES.repeat, turnId);
+    else await this.say(SAFE_MODE_LINES.usePin, turnId, "not_owner");
+  }
+
+  /** Fala uma frase pronta, sem consultar a IA. Depois ouve a continuação, ou repousa. */
+  private async say(line: FixedLine, turnId: number, standbyReason?: string): Promise<void> {
+    const mode = this.brain.currentMode;
+    this.transition("speaking", line.mood, undefined, false, "responding");
+    this.emit({
+      type: "assistant_text",
+      text: line.text,
+      mood: line.mood,
+      mode,
+      modeLocked: this.brain.modeLocked,
+    });
+    this.standbyAfterPlayback = standbyReason ?? null;
+    const willPlay = await this.speakOnClient(line.text, mode, turnId);
+    if (this.isTurnStale(turnId) || willPlay) return;
+    this.finishSpeaking();
   }
 
   /**
@@ -747,14 +900,18 @@ export class AssistantSession {
       return;
     }
 
-    if (this.pendingStandbyAfterPlayback) {
-      this.pendingStandbyAfterPlayback = false;
-      this.enterStandby("music_started");
-      return;
-    }
-
     // Só agora começa a contar a janela real de 5 segundos de continuação
-    this.enterListening(true, "follow_up_window");
+    this.finishSpeaking();
+  }
+
+  /** O fim de outra fala não conta: o lembrete pode ter sido atropelado por ela. */
+  private markAlertHeard(): void {
+    if (this.unheardAlertTurn === this.activeTurnId) this.unheardAlertTurn = null;
+  }
+
+  private finishSpeaking(): void {
+    if (this.standbyAfterPlayback) this.enterStandby(this.standbyAfterPlayback);
+    else this.enterListening(true, "follow_up_window");
   }
 
   // ==========================================================================
@@ -764,7 +921,7 @@ export class AssistantSession {
   private enterStandby(reason: string): void {
     this.clearTimers();
     this.pendingSleepAfterPlayback = false;
-    this.pendingStandbyAfterPlayback = false;
+    this.standbyAfterPlayback = null;
     this.transition("standby", "neutral", undefined, false, reason);
 
     // No ESP32/navegador, se ninguém interagir durante o tempo de standby, entra em modo soneca.
@@ -888,7 +1045,7 @@ export class AssistantSession {
     this.clearTimers();
     this.cancelActiveWork();
     this.pendingSleepAfterPlayback = false;
-    this.pendingStandbyAfterPlayback = false;
+    this.standbyAfterPlayback = null;
     this.transition("speaking", "surprised", "setting_timer", false, "timer_alert");
     this.emit({
       type: "assistant_text",

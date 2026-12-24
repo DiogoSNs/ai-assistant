@@ -54,6 +54,8 @@ export interface ToolExecutionContext {
   setAssistantVolume?: (volumePercent: number) => void;
   /** Gerenciador de confirmação de segurança para ações críticas da sessão. */
   confirmation?: ConfirmationManager;
+  /** Quem fala não é o dono (ou não foi reconhecido). */
+  isGuest?: boolean;
   /** Consulta estado real da Kiki na sessão (IA, voz, cota TTS, volume). */
   getSelfStatus?: () => KikiSelfStatus;
   /** Troca o provedor de IA preferido da sessão ("auto" | "groq" | "gemini"). */
@@ -94,6 +96,8 @@ export interface ToolDefinition<TArgs = Record<string, unknown>> {
   readonly description: string;
   /** Atividade opcional emitida no WebSocket enquanto a ferramenta executa. */
   readonly activity?: AssistantActivity;
+  /** Mostra ou muda algo pessoal do dono: não existe para visitas. */
+  readonly ownerOnly?: boolean;
   /** Schema JSON enviado ao modelo para decidir argumentos. */
   readonly jsonSchema: ToolJsonSchema;
   /** Schema Zod usado para validar argumentos antes da execução real. */

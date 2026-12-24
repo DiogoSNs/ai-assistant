@@ -34,6 +34,7 @@ import {
 } from "./security/pinAuth.js";
 import {
   PinRateLimiter,
+  SAFE_MODE_LIMITS,
   normalizeClientKey,
   withFallbackGuard,
   type AttemptMap,
@@ -111,6 +112,8 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
   /** Conversas abertas agora, uma por aparelho conectado. */
   private readonly sessions = new Set<AssistantSession>();
   private readonly pinLimiter: PinRateLimiter;
+  /** Separado do login: um ataque vindo da internet não pode travar o PIN do menu. */
+  private readonly safeModeLimiter = new PinRateLimiter(undefined, SAFE_MODE_LIMITS);
   private bundle: RuntimeBundle | null = null;
   private socketSeq = 0;
 
@@ -351,6 +354,7 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       }
     };
 
+    const accessPin = this.env.KIKI_ACCESS_PIN?.trim();
     const session: AssistantSession = new AssistantSession(send, {
       brain: bundle.createBrain(),
       stt: bundle.stt,
@@ -358,6 +362,9 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       defaultVoice: bundle.defaultVoice,
       reminders: this.reminders,
       preferences: new SqlitePreferenceStore(this.kv),
+      verifyPin: accessPin
+        ? (pin) => verifyPinAttempt(pin, accessPin, this.safeModeLimiter, "menu")
+        : undefined,
       isBusyElsewhere: () =>
         [...this.sessions].some(
           // O mesmo aparelho que caiu e voltou não é barrado pela própria conversa antiga

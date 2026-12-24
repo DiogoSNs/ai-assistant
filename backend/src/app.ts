@@ -23,7 +23,8 @@ import {
   renderPinUnlockHtml,
   verifyPinAttempt,
 } from "./security/pinAuth.js";
-import { PinRateLimiter, normalizeClientKey } from "./security/pinRateLimiter.js";
+import { PinRateLimiter, SAFE_MODE_LIMITS, normalizeClientKey } from "./security/pinRateLimiter.js";
+import { createMemoryPreferences } from "./session/preferences.js";
 import type { ReminderService } from "./session/reminders.js";
 import {
   AssistantSession,
@@ -676,6 +677,8 @@ export function registerRoutes(
 
   // Canal principal em tempo real entre o Corpo (simulador/ESP32) e o Cérebro
   if (upgradeWebSocket) {
+    const preferences = createMemoryPreferences();
+    const safeModeGuard = new PinRateLimiter(undefined, SAFE_MODE_LIMITS);
     app.get(
       "/ws",
       upgradeWebSocket(() => {
@@ -697,6 +700,10 @@ export function registerRoutes(
               tts,
               defaultVoice,
               reminders,
+              preferences,
+              verifyPin: configuredPin
+                ? (pin) => verifyPinAttempt(pin, configuredPin, safeModeGuard, "menu")
+                : undefined,
             });
           },
 

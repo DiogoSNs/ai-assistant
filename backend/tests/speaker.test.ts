@@ -68,6 +68,10 @@ describe("Reconhecimento de quem fala", () => {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: { alwaysStandby: true },
     });
+    if (who) {
+      await session.handleMessage({ type: "voice_id_status", taught: true });
+      await session.handleMessage({ type: "set_voice_mode", mode: "recognize" });
+    }
     const audio = { type: "user_audio" as const, audioBase64: "AAAA", mimeType: "audio/wav" };
     const turn = session.handleMessage(who ? { ...audio, voiceCheck: 7 } : audio);
     if (who && who !== "atrasado") {

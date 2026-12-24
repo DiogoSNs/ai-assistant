@@ -90,6 +90,7 @@ export function createGoogleTasksTools(
 ] {
   const listTasksTool: ToolDefinition<z.infer<typeof ListTasksArgsSchema>> = {
     name: "list_tasks",
+    ownerOnly: true,
     description:
       "Lista as tarefas pendentes do usuário no Google Tasks (lista de afazeres).",
     activity: "checking_tasks",
@@ -157,6 +158,7 @@ export function createGoogleTasksTools(
 
   const createTaskTool: ToolDefinition<z.infer<typeof CreateTaskArgsSchema>> = {
     name: "create_task",
+    ownerOnly: true,
     description:
       "Adiciona uma nova tarefa na lista de tarefas do usuário no Google Tasks.",
     activity: "checking_tasks",

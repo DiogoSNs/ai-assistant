@@ -26,7 +26,7 @@ import {
   buildSystemPrompt,
   detectExplicitModeLock,
 } from "./personality.js";
-import { describeSpeaker, dropOwnerName, labelSpeech } from "./speaker.js";
+import { describeSpeaker, dropOwnerName, isOwner, labelSpeech } from "./speaker.js";
 import type { ChatMessage } from "./types.js";
 
 const MAX_TOOL_ITERATIONS = 3;
@@ -109,6 +109,8 @@ export class BrainService {
   private readonly router: LLMRouter;
   private readonly profile: UserProfile;
   private readonly memory: ConversationMemory;
+  /** Conversa das visitas, separada para uma não ouvir o que foi dito ao dono. */
+  private readonly guestMemory: ConversationMemory;
   private readonly tools?: ToolRegistry;
   private readonly timeZone: string;
   private readonly temper = new Temper();
@@ -117,6 +119,7 @@ export class BrainService {
     this.router = options.router;
     this.profile = options.profile ?? DEFAULT_USER_PROFILE;
     this.memory = new ConversationMemory(options.memoryLimit);
+    this.guestMemory = new ConversationMemory(options.memoryLimit);
     this.tools = options.tools;
     this.timeZone = options.timeZone ?? "America/Sao_Paulo";
   }
@@ -140,7 +143,7 @@ export class BrainService {
 
   /** Ajusta uma fala a quem vai ouvi-la: o nome do dono é só dele. */
   public addressTo(speaker: Speaker | undefined, text: string): string {
-    return speaker && speaker !== "owner" ? dropOwnerName(text, this.profile) : text;
+    return isOwner(speaker) ? text : dropOwnerName(text, this.profile);
   }
 
   /** Quantidade atual de mensagens guardadas na memória recente. */
@@ -159,11 +162,13 @@ export class BrainService {
     runtime: RespondRuntimeOptions = {},
   ): Promise<BrainTurnResult> {
     // Uma nova fala do usuário libera a confirmação de ações pedidas em falas anteriores
-    runtime.confirmation?.beginTurn();
+    const isGuest = !isOwner(runtime.speaker);
+    const memory = isGuest ? this.guestMemory : this.memory;
+    if (!isGuest) runtime.confirmation?.beginTurn();
 
     // 1. Verifica comando explícito de limpeza de memória ("kiki apagar / esquecer isso / nova conversa")
     if (isClearMemoryCommand(userText)) {
-      this.memory.clear();
+      memory.clear();
       return {
         text: this.addressTo(
           runtime.speaker,
@@ -189,7 +194,7 @@ export class BrainService {
     this.temper.hear(userText);
 
     // 3. Monta o histórico completo (System Prompt + 10 últimas mensagens + fala atual)
-    const pendingDesc = runtime.confirmation?.getPendingDescription();
+    const pendingDesc = isGuest ? null : runtime.confirmation?.getPendingDescription();
     const pendingSafetyNotice = pendingDesc
       ? `\n\nAÇÃO CRÍTICA PENDENTE DE CONFIRMAÇÃO: "${pendingDesc}".\nSe o usuário concordar ("sim", "pode fazer", "confirmo", "vai"), chame OBRIGATORIAMENTE a ferramenta confirm_sensitive_action com approve=true (NÃO chame a ferramenta original novamente!). Se ele recusar ("não", "cancela"), chame confirm_sensitive_action com approve=false.`
       : "";
@@ -201,6 +206,7 @@ export class BrainService {
         modeLocked: this.modeLocked,
         lastMood: this.lastMood,
         timeZone: this.timeZone,
+        isGuest,
       }) +
       this.temper.describe(this.currentMode, this.modeLocked) +
       describeSpeaker(runtime.speaker, this.profile) +
@@ -209,11 +215,11 @@ export class BrainService {
     const labeledText = labelSpeech(runtime.speaker, userText, this.profile);
     const messages: ChatMessage[] = [
       { role: "system", content: systemPrompt },
-      ...this.memory.getHistory(),
+      ...memory.getHistory(),
       { role: "user", content: labeledText },
     ];
 
-    const toolSpecs = this.tools?.hasTools() ? this.tools.getSpecs() : undefined;
+    const toolSpecs = this.tools?.hasTools() ? this.tools.getSpecs({ isGuest }) : undefined;
     const defaultCity = [
       this.profile.location?.city,
       this.profile.location?.state,
@@ -250,8 +256,8 @@ export class BrainService {
 
         // Registra apenas o turno final na memória deslizante (mantém no máximo 10 mensagens)
         const text = this.addressTo(runtime.speaker, reply.text);
-        this.memory.add("user", labeledText);
-        this.memory.add("assistant", text);
+        memory.add("user", labeledText);
+        memory.add("assistant", text);
         const mood = this.temper.matchMood(reply.mood);
         this.lastMood = mood;
 
@@ -304,6 +310,7 @@ export class BrainService {
                   previousVolumePercent: runtime.previousVolumePercent,
                   setAssistantVolume: runtime.setAssistantVolume,
                   confirmation: runtime.confirmation,
+                  isGuest,
                   getSelfStatus: runtime.getSelfStatus,
                   setAiProvider: runtime.setAiProvider,
                   setVoice: runtime.setVoice,

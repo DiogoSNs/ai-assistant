@@ -142,6 +142,7 @@ export function createGoogleCalendarTools(
 ] {
   const listEventsTool: ToolDefinition<z.infer<typeof ListEventsArgsSchema>> = {
     name: "list_calendar_events",
+    ownerOnly: true,
     description:
       "Consulta os compromissos da Google Agenda do usuário (hoje e próximos dias). Pode filtrar por conta ('pessoal' ou 'faculdade').",
     activity: "checking_calendar",
@@ -226,6 +227,7 @@ export function createGoogleCalendarTools(
 
   const createEventTool: ToolDefinition<z.infer<typeof CreateEventArgsSchema>> = {
     name: "create_calendar_event",
+    ownerOnly: true,
     description:
       "Cria um novo evento/compromisso na Google Agenda do usuário. Converta a data e hora faladas para ISO 8601 com fuso do Brasil (ex.: '2026-12-26T14:00:00-03:00').",
     activity: "checking_calendar",

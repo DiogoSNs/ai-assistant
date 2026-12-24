@@ -75,6 +75,13 @@ export type AssistantMood = z.infer<typeof AssistantMoodSchema>;
 export const SpeakerSchema = z.enum(["owner", "other", "unsure"]);
 export type Speaker = z.infer<typeof SpeakerSchema>;
 
+/**
+ * Para que serve a voz neste aparelho: nada (`off`), saber quando é o dono (`recognize`)
+ * ou só responder a ele, o "modo segurança" (`owner_only`).
+ */
+export const VoiceModeSchema = z.enum(["off", "recognize", "owner_only"]);
+export type VoiceMode = z.infer<typeof VoiceModeSchema>;
+
 /** Preferência de provedor de IA na sessão (autonomia de voz da Kiki). */
 export const AiProviderPreferenceSchema = z.enum(["auto", "groq", "gemini"]);
 export type AiProviderPreference = z.infer<typeof AiProviderPreferenceSchema>;
@@ -207,6 +214,19 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     who: SpeakerSchema,
   }),
 
+  /** O aparelho já conhece a voz do dono? Sem isso o modo segurança não pode ser ligado. */
+  z.object({
+    type: z.literal("voice_id_status"),
+    taught: z.boolean(),
+  }),
+
+  /** Troca o uso da voz pelo menu. Sair do modo segurança por aqui exige o PIN. */
+  z.object({
+    type: z.literal("set_voice_mode"),
+    mode: VoiceModeSchema,
+    pin: z.string().trim().max(64).optional(),
+  }),
+
   /** Avisa que o alto-falante terminou de tocar a resposta (inicia a janela de 5s). */
   z.object({
     type: z.literal("playback_end"),
@@ -264,6 +284,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     mood: AssistantMoodSchema,
     voice: z.string(),
     availableVoices: z.array(VoiceOptionSchema),
+    voiceMode: VoiceModeSchema,
     config: z.object({
       followUpWindowMs: z.number().int().positive(),
       standbyTimeoutMs: z.number().int().positive(),
@@ -326,6 +347,13 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     visualMode: z.enum(["hybrid", "vector", "mochi"]).optional(),
     subtitles: z.boolean().optional(),
     talkButton: z.boolean().optional(),
+  }),
+
+  /** Como a voz está sendo usada neste aparelho; `error` explica por que a troca não valeu. */
+  z.object({
+    type: z.literal("voice_mode"),
+    mode: VoiceModeSchema,
+    error: z.string().optional(),
   }),
 
   /** Envia um comando de controle local do PC Windows para o app Desktop conectado. */

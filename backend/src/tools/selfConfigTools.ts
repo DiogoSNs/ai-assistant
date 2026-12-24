@@ -82,7 +82,7 @@ export function createSelfConfigTools(
             connected: googleAccounts.length > 0,
             accounts: googleAccounts.map((a) => ({
               label: a.account,
-              email: a.email ?? null,
+              email: ctx.isGuest ? null : (a.email ?? null),
             })),
             capabilities:
               googleAccounts.length > 0
@@ -118,6 +118,7 @@ export function createSelfConfigTools(
             "timers e lembretes proativos",
             "memória de longo prazo (salvar/lembrar/apagar notas pessoais)",
             "5 modos de personalidade (Descontraída, Séria, Criativa, Foco, Tranquila)",
+            "reconhecer a voz do dono e modo segurança (só responde a ele), em cada aparelho",
             "ajustar própria tela/moldura, modo visual e legendas por voz",
           ],
         },

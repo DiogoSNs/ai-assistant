@@ -31,12 +31,14 @@ export class ToolRegistry {
   }
 
   /** Lista as especificações no formato agnóstico enviado aos provedores de LLM. */
-  public getSpecs(): LLMToolSpec[] {
-    return [...this.tools.values()].map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.jsonSchema,
-    }));
+  public getSpecs({ isGuest = false } = {}): LLMToolSpec[] {
+    return [...this.tools.values()]
+      .filter((tool) => !(isGuest && tool.ownerOnly))
+      .map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.jsonSchema,
+      }));
   }
 
   /**
@@ -53,6 +55,10 @@ export class ToolRegistry {
       return JSON.stringify({
         error: `Ferramenta "${call.name}" não encontrada.`,
       });
+    }
+
+    if (tool.ownerOnly && ctx.isGuest) {
+      return JSON.stringify({ error: "Isso é particular do dono e só vale com a voz dele." });
     }
 
     const parsed = tool.argsSchema.safeParse(call.arguments ?? {});

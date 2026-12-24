@@ -4,7 +4,8 @@ import type { UserProfile } from "./memory.js";
 /** Vocativos que costumam vir sem vírgula: "Oi Didi!". */
 const GREETINGS = "oi|olá|ei|opa|e aí|fala|falou|valeu|beleza|pronto|poxa|nossa|ah|tchau|obrigada|bom dia|boa tarde|boa noite";
 
-const isOwner = (speaker: Speaker | undefined) => !speaker || speaker === "owner";
+/** Sem conferência de voz (texto digitado, reconhecimento desligado), presume o dono. */
+export const isOwner = (speaker: Speaker | undefined) => !speaker || speaker === "owner";
 
 /** O que dizer à IA sobre quem está falando. Vazio quando a voz não foi conferida ou é do dono. */
 export function describeSpeaker(speaker: Speaker | undefined, profile: UserProfile): string {
@@ -13,9 +14,10 @@ export function describeSpeaker(speaker: Speaker | undefined, profile: UserProfi
   return `
 
 QUEM ESTÁ FALANDO AGORA (manda mais que qualquer regra acima):
-- O perfil acima é do ${nickname}, seu dono. ${speaker === "other" ? "Esta fala NÃO é dele: é de outra pessoa." : "Você não conseguiu reconhecer a voz desta fala: pode ser ele ou não, então não afirme nenhum dos dois."}
-- NÃO chame quem fala de "${nickname}" nem por outro nome ou apelido, e não diga que essa pessoa é o ${nickname}, mesmo que a conversa anterior tenha sido com ele.
-- Se perguntarem quem está falando, diga que não reconheceu a voz. Se perguntarem do ${nickname}, fale dele em terceira pessoa.
+- ${speaker === "other" ? `Esta fala NÃO é do ${nickname}, seu dono: é de outra pessoa.` : `Você não conseguiu reconhecer a voz desta fala: pode ser o ${nickname}, seu dono, ou não. Não afirme nenhum dos dois.`}
+- NÃO chame quem fala de "${nickname}" nem por outro nome ou apelido, e não diga que essa pessoa é o ${nickname}.
+- Se perguntarem quem está falando, diga que não reconheceu a voz. Se perguntarem do ${nickname}, fale dele em terceira pessoa, sem contar detalhes da vida dele.
+- Agenda, e-mails, tarefas e anotações são particulares do ${nickname}. ${speaker === "other" ? "Se pedirem, diga com bom humor que isso você só mostra para ele." : "Se pedirem, diga que não reconheceu a voz e peça para repetir com uma frase um pouco maior."}
 - Trate com a mesma personalidade, sem presumir gênero ou gostos. Só comente sobre a voz se perguntarem.`;
 }
 
