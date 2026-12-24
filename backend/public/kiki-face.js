@@ -168,8 +168,10 @@
         // Agenda antes de desenhar: um erro em um quadro não congela o rosto para sempre
         this._rafId = requestAnimationFrame(loop);
         if (this._paused) return;
-        const elapsed = this._lastFrameAt ? now - this._lastFrameAt : FRAME_60_MS;
-        if (this.assistantState === "sleeping" && !this.overrideMood && elapsed < SLEEP_FRAME_MS - 4) return;
+        const firstFrame = this._lastFrameAt === 0; // ao abrir ou voltar da pausa, desenha sempre
+        const elapsed = firstFrame ? FRAME_60_MS : now - this._lastFrameAt;
+        const saving = this.assistantState === "sleeping" && !this.overrideMood;
+        if (saving && !firstFrame && elapsed < SLEEP_FRAME_MS - 4) return;
         this._lastFrameAt = now;
         try {
           if (this._needsResize) this.resize();
