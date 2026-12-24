@@ -43,6 +43,7 @@ import { createToolCatalog } from "./tools/catalog.js";
 import {
   DEFAULT_MAX_MONTHLY_CHARS,
   GoogleCloudTtsProvider,
+  type TtsUsageRecord,
 } from "./voice/googleCloudTtsProvider.js";
 import { GroqSttProvider } from "./voice/groqSttProvider.js";
 import { DEFAULT_KIKI_VOICE, type STTProvider, type TTSProvider } from "./voice/types.js";
@@ -273,6 +274,20 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       const payload = await c.req.json().catch(() => undefined);
       if (payload === undefined) {
         return c.json({ error: "JSON inválido." }, 400);
+      }
+      if (key === "tts_usage") {
+        // A sincronização nunca pode diminuir o consumo já contado no mês
+        const current = this.kv.getJson<TtsUsageRecord>(key);
+        const incoming = payload as Partial<TtsUsageRecord> | null;
+        if (
+          current &&
+          !(
+            incoming?.monthKey === current.monthKey &&
+            Number(incoming.charsUsed) > current.charsUsed
+          )
+        ) {
+          return c.json({ ok: true, key, kept: true });
+        }
       }
       this.kv.setJson(key, payload);
       // Invalida o cache do bundle para carregar imediatamente tokens/cota/perfil atualizados

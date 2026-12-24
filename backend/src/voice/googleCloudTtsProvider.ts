@@ -130,10 +130,17 @@ export class GoogleCloudTtsProvider implements TTSProvider {
     this.maxMonthlyChars = options.maxMonthlyChars ?? DEFAULT_MAX_MONTHLY_CHARS;
     this.usageStore = options.usageStore;
 
-    // Restaura contador persistido do mês atual para sobreviver a reinícios
+    this.syncWithStore();
+  }
+
+  /** Adota o maior valor já registrado no mês (reinício do servidor ou outra sessão em paralelo). */
+  private syncWithStore(): void {
     const saved = this.usageStore?.load();
     if (saved && saved.monthKey === this.currentMonthKey) {
-      this.charsUsedInCurrentMonth = Math.max(0, saved.charsUsed);
+      this.charsUsedInCurrentMonth = Math.max(
+        this.charsUsedInCurrentMonth,
+        saved.charsUsed,
+      );
     }
   }
 
@@ -168,8 +175,8 @@ export class GoogleCloudTtsProvider implements TTSProvider {
     if (key !== this.currentMonthKey) {
       this.currentMonthKey = key;
       this.charsUsedInCurrentMonth = 0;
-      this.usageStore?.save({ monthKey: key, charsUsed: 0 });
     }
+    this.syncWithStore();
   }
 
   public async synthesize(
@@ -209,39 +216,26 @@ export class GoogleCloudTtsProvider implements TTSProvider {
     );
     const speakingRate = MODE_SPEAKING_RATE[options.mode];
 
-    let response: Response;
-    try {
-      response = await fetch(CLOUD_TTS_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Goog-Api-Key": this.apiKey,
+    // Se a conexão cair ou o turno for cancelado, a reserva fica: o Google pode já ter contado
+    const response = await fetch(CLOUD_TTS_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": this.apiKey,
+      },
+      body: JSON.stringify({
+        input: { text: safeText },
+        voice: {
+          languageCode: this.languageCode,
+          name: voiceName,
         },
-        body: JSON.stringify({
-          input: { text: safeText },
-          voice: {
-            languageCode: this.languageCode,
-            name: voiceName,
-          },
-          audioConfig: {
-            audioEncoding: "MP3",
-            speakingRate,
-          },
-        }),
-        signal,
-      });
-    } catch (err) {
-      // Falha local/rede antes de o Google faturar -> devolve a reserva
-      this.charsUsedInCurrentMonth = Math.max(
-        0,
-        this.charsUsedInCurrentMonth - billableUnits,
-      );
-      this.usageStore?.save({
-        monthKey: this.currentMonthKey,
-        charsUsed: this.charsUsedInCurrentMonth,
-      });
-      throw err;
-    }
+        audioConfig: {
+          audioEncoding: "MP3",
+          speakingRate,
+        },
+      }),
+      signal,
+    });
 
     if (!response.ok) {
       this.charsUsedInCurrentMonth = Math.max(

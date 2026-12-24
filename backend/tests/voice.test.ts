@@ -325,6 +325,36 @@ describe("GoogleCloudTtsProvider (Chirp 3: HD, sanitização de fala e trava men
     ).rejects.toThrow(/Trava de segurança atingida/);
   });
 
+  it("nunca chama o Google além do limite, nem com falhas de rede ou sessões em paralelo", async () => {
+    let saved: TtsUsageRecord | null = null;
+    const usageStore: TtsUsageStore = {
+      load: () => saved,
+      save: (rec) => {
+        saved = { ...rec };
+      },
+    };
+    let calls = 0;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      calls += 1;
+      if (calls % 3 === 0) throw new Error("conexão caiu depois do envio");
+      return Response.json({ audioContent: "AAAA" });
+    });
+    const make = () =>
+      new GoogleCloudTtsProvider({ apiKey: "fake-key", maxMonthlyChars: 1_000, usageStore });
+    const sessions = [make(), make()];
+
+    const phrase = "a".repeat(30);
+    for (let i = 0; i < 100; i++) {
+      await sessions[i % 2]!
+        .synthesize(phrase, { voice: "Sulafat", mode: "playful" }, new AbortController().signal)
+        .catch(() => {});
+    }
+    // 33 x 30 = 990: a 34ª passaria de 1.000 e nem sai do servidor
+    expect(calls).toBe(33);
+    expect(make().getCharsUsed()).toBe(990);
+    fetchMock.mockRestore();
+  });
+
   it("persiste a cota mensal de caracteres entre reinícios do servidor", async () => {
     let saved: TtsUsageRecord | null = null;
     const store: TtsUsageStore = {
