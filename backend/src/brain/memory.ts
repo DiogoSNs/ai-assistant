@@ -50,17 +50,23 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
   notes: [],
 };
 
-/** Comandos explícitos para o usuário limpar a memória recente quando quiser. */
-const CLEAR_MEMORY_PATTERNS = [
-  /^\s*(?:kiki[,!\s]+)?apagar(?:\s+(?:a\s+)?(?:conversa|mem[oó]ria|hist[oó]rico))?\s*[.!?]*$/i,
-  /\b(?:apagar|limpar)\s+(?:a\s+)?(?:conversa|mem[oó]ria\s+recente|hist[oó]rico)\b/i,
-  /\b(?:kiki[,!\s]+)?esquec(?:er|a)\s+(?:isso|essa\s+conversa)\b/i,
-  /\b(?:kiki[,!\s]+)?nova\s+conversa\b/i,
-];
+/**
+ * Comando para limpar a memória recente. A frase inteira precisa ser o comando, senão
+ * "não me deixa esquecer isso" apagaria a conversa. Avaliado sem acentos nem pontuação.
+ */
+const CLEAR_MEMORY_PATTERN =
+  /^(?:kiki )?apagar$|^(?:(?:kiki|oi|ei|ok|ta|entao|agora|pode|por favor) )*(?:(?:apagar?|apague|limpar?|limpe) (?:(?:a|o|essa|esta|toda a|todo o|nossa) )?(?:conversa|memoria(?: recente)?|historico)(?: da conversa)?|esque(?:ce|cer|ca) (?:isso|tudo|tudo isso|(?:essa|a|nossa) conversa)|(?:(?:comeca|comecar|inicia|iniciar|abre|abrir) )?(?:uma )?nova conversa)(?: (?:kiki|agora|ta|por favor))*$/;
 
 /** Verifica se o usuário pediu explicitamente para limpar a memória recente. */
 export function isClearMemoryCommand(text: string): boolean {
-  return CLEAR_MEMORY_PATTERNS.some((pattern) => pattern.test(text));
+  const clean = text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return CLEAR_MEMORY_PATTERN.test(clean);
 }
 
 /**

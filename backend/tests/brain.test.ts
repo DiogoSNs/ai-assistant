@@ -67,6 +67,14 @@ describe("Memória de curto prazo (janela fixa de 10 mensagens)", () => {
     expect(isClearMemoryCommand("que horas são?")).toBe(false);
     expect(isClearMemoryCommand("kiki pode apagar a luz do quarto")).toBe(false);
     expect(isClearMemoryCommand("kiki apagar o lembrete da prova")).toBe(false);
+    expect(isClearMemoryCommand("Esquece essa conversa, Kiki.")).toBe(true);
+    expect(isClearMemoryCommand("Kiki, limpa a memória recente por favor")).toBe(true);
+    expect(isClearMemoryCommand("não me deixa esquecer isso")).toBe(false);
+    expect(isClearMemoryCommand("como apagar conversa do WhatsApp?")).toBe(false);
+    expect(isClearMemoryCommand("abre uma nova conversa no Discord")).toBe(false);
+    expect(isClearMemoryCommand("apaga")).toBe(false);
+    // Resposta a "quer que eu apague a nota?"
+    expect(isClearMemoryCommand("Pode apagar, por favor.")).toBe(false);
   });
 });
 
