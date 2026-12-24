@@ -225,11 +225,16 @@
   let shakeFlips = [];
   let petActive = false;
   let petPrevX = 0;
+  let petPrevY = 0;
   let petDistance = 0;
   let petStartedAt = 0;
   let petStage = 0; // 0 = nenhum, 1 = só olhos (kissy), 2 = apaixonada (loving)
   let petTriggeredThisDrag = false;
   let petLastAt = 0;
+  let dragDistance = 0; // quanto o ponteiro andou desde que apertou: arrastar não é tocar
+  let gestureReactionUntil = 0; // até quando a reação a um gesto (tonta, cafuné) está no rosto
+  let lastInteractionAt = 0;
+  const IDLE_AFTER_INTERACTION_MS = 10_000;
   let rapidClicks = [];
   let lastStageClickAt = 0;
   let pokeStage = 0; // 0 = normal, 1 = angry, 2 = furious, 3 = crying
@@ -459,7 +464,9 @@
     // Entre 22s e 34s sem ninguém mexer em standby -> solta 1 GIF aleatório espontâneo!
     const delay = 22_000 + Math.random() * 12_000;
     mochiIdleTimer = setTimeout(() => {
-      if (currentState !== "standby" || mochiVisible || isAnyMusicPlaying()) {
+      const interacting =
+        petActive || Date.now() - lastInteractionAt < IDLE_AFTER_INTERACTION_MS;
+      if (currentState !== "standby" || mochiVisible || interacting || isAnyMusicPlaying()) {
         scheduleIdleRandomGif();
         return;
       }
@@ -605,10 +612,17 @@
   // Reações Físicas Universais (Tonta @ @, Cafuné e Spam de Cutucadas)
   // =========================================================================
 
+  /** Reação do rosto a um gesto: enquanto ela dura, nenhum GIF entra por cima. */
+  function reactToGesture(expr, durationMs) {
+    hideMochiGif();
+    face.setTemporaryExpression(expr, durationMs);
+    lastInteractionAt = Date.now();
+    gestureReactionUntil = lastInteractionAt + durationMs;
+  }
+
   function triggerDizzyUniversal() {
     if (isAsleep()) return;
-    hideMochiGif();
-    face.setTemporaryExpression("dizzy", 2800);
+    reactToGesture("dizzy", 2800);
     lblScaleInfo.textContent = "Tonta! (@ @)";
   }
 
@@ -617,6 +631,7 @@
     const relX = (e.clientX - rect.left) / rect.width;
     const relY = (e.clientY - rect.top) / rect.height;
     face.setPointer((relX - 0.5) * 2.2, (relY - 0.5) * 2.2, true);
+    lastInteractionAt = Date.now();
 
     // 1. Detecção universal de "sacudir muito rápido o mouse" -> Tonta!
     const dx = e.clientX - lastPointerX;
@@ -639,7 +654,9 @@
     //    Começa só com os olhinhos felizes (kissy) -> se continuar fazendo carinho por ~1.5s, fica apaixonada (loving)!
     if (petActive) {
       const stepDist = Math.abs(e.clientX - petPrevX);
+      dragDistance += Math.hypot(e.clientX - petPrevX, e.clientY - petPrevY);
       petPrevX = e.clientX;
+      petPrevY = e.clientY;
 
       if (relY < 0.48 && stepDist > 0 && stepDist < 36) {
         petDistance += stepDist;
@@ -659,24 +676,22 @@
           rapidClicks = [];
           petTriggeredThisDrag = true;
           petLastAt = now;
-          hideMochiGif();
-          face.setTemporaryExpression("kissy", 2800);
+          reactToGesture("kissy", 2800);
           lblScaleInfo.textContent = "Cafuné: curtindo...";
         } else if (petStage === 1) {
           // Enquanto continua fazendo carinho, mantém os olhinhos e observa se passou o tempinho pra apaixonar
           if (pettingDuration >= 1500 && petDistance >= 220) {
             petStage = 2;
             petLastAt = now;
-            hideMochiGif();
-            face.setTemporaryExpression("loving", 3400);
+            reactToGesture("loving", 3400);
             lblScaleInfo.textContent = "Cafuné: apaixonada!";
           } else {
-            face.setTemporaryExpression("kissy", 2400);
+            reactToGesture("kissy", 2400);
           }
         } else if (petStage === 2) {
           // Continua apaixonada enquanto o carinho segue
           petLastAt = now;
-          face.setTemporaryExpression("loving", 3200);
+          reactToGesture("loving", 3200);
         }
       }
     }
@@ -685,6 +700,9 @@
   faceShell.addEventListener("pointerdown", (e) => {
     petActive = true;
     petPrevX = e.clientX;
+    petPrevY = e.clientY;
+    dragDistance = 0;
+    lastInteractionAt = Date.now();
     petDistance = 0;
     petStartedAt = 0;
     // Se já estava recebendo carinho há menos de 3.5s, permite continuar evoluindo direto
@@ -720,6 +738,8 @@
 
   // Clique principal na carinha da Kiki
   faceShell.addEventListener("click", async () => {
+    const dragged = dragDistance > 24;
+    dragDistance = 0;
     // Se o gesto foi um cafuné (arrasto), não dispara o clique de GIF junto!
     if (petTriggeredThisDrag || petDistance > 24) {
       petTriggeredThisDrag = false;
@@ -754,6 +774,9 @@
         wakeFromNap();
         return;
       }
+
+      // Arrastou, ou ela ainda está reagindo a um gesto: não solta GIF no meio
+      if (dragged || Date.now() < gestureReactionUntil) return;
 
       // Verifica spam rápido de cutucadas: angry -> furious -> crying (sem disparar GIFs por cima!)
       const now = Date.now();
@@ -2357,8 +2380,7 @@
     chip.textContent = EXPR_LABELS_PT[expr] || expr;
     chip.addEventListener("click", () => {
       cancelSleepBlackout();
-      hideMochiGif();
-      face.setTemporaryExpression(expr, 3500);
+      reactToGesture(expr, 3500);
       lblScaleInfo.textContent = `Expressão: ${EXPR_LABELS_PT[expr] || expr}`;
     });
     exprGrid.appendChild(chip);
