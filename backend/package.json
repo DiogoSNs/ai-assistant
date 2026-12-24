@@ -9,8 +9,10 @@
     "chat": "tsx src/cli/chat.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "setup:voice": "node scripts/setup-voice.mjs",
     "cf:types": "wrangler types",
     "cf:dev": "wrangler dev",
+    "precf:deploy": "npm run setup:voice",
     "cf:deploy": "wrangler deploy"
   },
   "dependencies": {

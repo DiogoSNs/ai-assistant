@@ -1,0 +1,9 @@
+model.onnx
+  CAM++ zh-en (speech_campplus_sv_zh_en_16k-common_advanced), do projeto 3D-Speaker.
+  https://github.com/modelscope/3D-Speaker
+  Licença Apache 2.0 (LICENSE.txt).
+  Modificado: pesos e ativações quantizados para 8 bits (de 28 MB para 8,7 MB).
+
+ort.wasm.min.js, ort-wasm-simd-threaded.mjs, ort-wasm-simd-threaded.wasm
+  onnxruntime-web 1.31.1, da Microsoft, licença MIT. Não ficam no Git: npm run setup:voice.
+  https://github.com/microsoft/onnxruntime

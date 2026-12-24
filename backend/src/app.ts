@@ -36,6 +36,16 @@ import {
   type TTSProvider,
 } from "./voice/types.js";
 
+const PAGE_SCRIPTS = ["kiki-face.js", "kiki-app.js", "kiki-voice-id.js", "kiki-voice-worker.js"];
+
+/** Motor e modelo que reconhecem a voz do dono, no próprio aparelho. */
+const VOICE_ID_FILES = {
+  "model.onnx": "application/octet-stream",
+  "ort.wasm.min.js": "application/javascript; charset=utf-8",
+  "ort-wasm-simd-threaded.mjs": "application/javascript; charset=utf-8",
+  "ort-wasm-simd-threaded.wasm": "application/wasm",
+};
+
 /** Ícones do app instalado no celular; públicos porque o Android os baixa sem o PIN. */
 export const PNG_ICON_PATHS = [
   "/icon-192.png",
@@ -285,18 +295,14 @@ export function registerRoutes(
       const html = readPublicAsset("index.html");
       return html ? c.html(html) : c.text("index.html não encontrado.", 404);
     });
-    app.get("/kiki-face.js", (c) => {
-      const js = readPublicAsset("kiki-face.js");
-      return js
-        ? c.body(js, 200, { "Content-Type": "application/javascript; charset=utf-8" })
-        : c.text("kiki-face.js não encontrado.", 404);
-    });
-    app.get("/kiki-app.js", (c) => {
-      const js = readPublicAsset("kiki-app.js");
-      return js
-        ? c.body(js, 200, { "Content-Type": "application/javascript; charset=utf-8" })
-        : c.text("kiki-app.js não encontrado.", 404);
-    });
+    for (const name of PAGE_SCRIPTS) {
+      app.get(`/${name}`, (c) => {
+        const js = readPublicAsset(name);
+        return js
+          ? c.body(js, 200, { "Content-Type": "application/javascript; charset=utf-8" })
+          : c.text(`${name} não encontrado.`, 404);
+      });
+    }
     app.get("/manifest.json", (c) => {
       const json = readPublicAsset("manifest.json");
       return json
@@ -317,6 +323,14 @@ export function registerRoutes(
         return png
           ? c.body(png, 200, { "Content-Type": "image/png" })
           : c.text("Ícone não encontrado.", 404);
+      });
+    }
+    for (const [name, contentType] of Object.entries(VOICE_ID_FILES)) {
+      app.get(`/voice-id/${name}`, (c) => {
+        const file = readPublicBinary(`voice-id/${name}`);
+        return file
+          ? c.body(file, 200, { "Content-Type": contentType })
+          : c.text("Rode: npm run setup:voice", 404);
       });
     }
   }

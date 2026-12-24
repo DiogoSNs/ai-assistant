@@ -464,6 +464,8 @@ const PROTECTED_ASSET_PATHS = new Set([
   "/index.html",
   "/kiki-face.js",
   "/kiki-app.js",
+  "/kiki-voice-id.js",
+  "/kiki-voice-worker.js",
   "/voice",
   "/voice.html",
 ]);
@@ -612,7 +614,7 @@ export default {
       }
 
       // 4. Assets protegidos do Corpo Virtual (/ e /voice) servidos direto sem redirect loop
-      if (PROTECTED_ASSET_PATHS.has(path)) {
+      if (PROTECTED_ASSET_PATHS.has(path) || path.startsWith("/voice-id/")) {
         const assetRequest =
           path === "/" || path === "/voice"
             ? new Request(

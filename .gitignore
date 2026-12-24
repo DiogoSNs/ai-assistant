@@ -11,3 +11,5 @@ backend/data/*
 !backend/data/.gitkeep
 *.log
 .DS_Store
+# Motor do reconhecimento de voz (npm run setup:voice)
+backend/public/voice-id/ort*
