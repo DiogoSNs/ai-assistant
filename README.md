@@ -33,6 +33,7 @@
 - **Worker único + SQLite Durable Object (`KikiBrainDO`):** todo o cérebro, WebSocket (`/ws`), Static Assets (`/` e `/voice`), tokens OAuth, cota de TTS, notas de memória e GIFs privados opcionais rodam 24/7 na borda da Cloudflare no plano gratuito.
 - **Proteção por PIN (`KIKI_ACCESS_PIN`):** tela OLED de desbloqueio com comparação em tempo constante (Web Crypto SHA-256) e cookie `HttpOnly; SameSite=Lax; Secure` de 90 dias.
 - **PIN obrigatório:** sem o segredo `KIKI_ACCESS_PIN`, a versão publicada responde 503 e não abre para ninguém. Confira com `npx wrangler secret list` e configure com `npx wrangler secret put KIKI_ACCESS_PIN`. Cinco PINs errados bloqueiam novas tentativas por 15 minutos.
+- **Chave do cookie obrigatória:** o cookie é assinado com o segredo `KIKI_SESSION_SECRET`, porque um cookie feito só do PIN poderia ser calculado por qualquer pessoa. Gere e configure com `node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))" | npx wrangler secret put KIKI_SESSION_SECRET`. Trocar a chave ou o PIN desconecta todos os aparelhos.
 - **Comandos úteis:**
 ```bash
 cd backend

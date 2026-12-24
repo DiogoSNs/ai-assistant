@@ -24,6 +24,7 @@ Queremos rodar a Kiki 24/7 em HTTPS na internet (`https://kiki.<subdominio>.work
 3. **Autenticação Obrigatória por PIN (`KIKI_ACCESS_PIN` como Wrangler Secret):**
    - Comparação em tempo constante via `crypto.subtle.timingSafeEqual` sobre digests SHA-256 (padrão oficial *Workers Best Practices*).
    - Sessão assinada via HMAC-SHA256 em cookie `HttpOnly; SameSite=Lax; Secure` (válido 90 dias) após desbloqueio na tela OLED minimalista de PIN; também aceita header `X-Kiki-Pin` para scripts de sincronização, futuro app Tauri (Etapa 6B) e futuro ESP32-S3 (Etapa 7).
+   - O cookie é assinado com uma chave própria de 256 bits (`KIKI_SESSION_SECRET`), nunca só com o PIN: o código é público e um PIN curto permitiria calcular todos os cookies possíveis fora do servidor.
    - O PIN real nunca é hardcoded no código nem versionado no Git — vive exclusivamente como secret criptografado na Cloudflare (`wrangler secret put KIKI_ACCESS_PIN`).
 
 4. **WebSocket Nativo no Durable Object:**
