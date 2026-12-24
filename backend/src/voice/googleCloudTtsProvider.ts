@@ -59,7 +59,7 @@ export interface GoogleCloudTtsProviderOptions {
   languageCode?: string;
   /**
    * Trava de segurança de caracteres por mês abaixo do free tier
-   * oficial de 1.000.000 caracteres/mês do Chirp 3: HD (padrão: 850.000).
+   * oficial de 1.000.000 caracteres/mês do Chirp 3: HD (padrão: 450.000).
    */
   maxMonthlyChars?: number;
   /** Store opcional para persistir o contador mensal entre reinícios do servidor. */
@@ -67,7 +67,11 @@ export interface GoogleCloudTtsProviderOptions {
 }
 
 const CLOUD_TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize";
-const DEFAULT_MAX_MONTHLY_CHARS = 850_000;
+/**
+ * O PC (modo local) e a nuvem contam separados e usam a mesma conta do Google:
+ * 450 mil em cada um garante que a soma nunca passe do 1 milhão gratuito.
+ */
+export const DEFAULT_MAX_MONTHLY_CHARS = 450_000;
 /** Trava por frase individual para impedir que uma resposta longa anômala queime cota. */
 const MAX_CHARS_PER_UTTERANCE = 1_200;
 

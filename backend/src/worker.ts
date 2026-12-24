@@ -40,7 +40,10 @@ import {
 import { ReminderService } from "./session/reminders.js";
 import { AssistantSession } from "./session/sessionManager.js";
 import { createToolCatalog } from "./tools/catalog.js";
-import { GoogleCloudTtsProvider } from "./voice/googleCloudTtsProvider.js";
+import {
+  DEFAULT_MAX_MONTHLY_CHARS,
+  GoogleCloudTtsProvider,
+} from "./voice/googleCloudTtsProvider.js";
 import { GroqSttProvider } from "./voice/groqSttProvider.js";
 import { DEFAULT_KIKI_VOICE, type STTProvider, type TTSProvider } from "./voice/types.js";
 import {
@@ -170,14 +173,14 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       env.GOOGLE_CLOUD_TTS_API_KEY?.trim() ||
       env.GOOGLE_TTS_API_KEY?.trim() ||
       env.GEMINI_API_KEY?.trim();
-    const maxMonthlyChars = Number(env.GOOGLE_TTS_MAX_MONTHLY_CHARS || 850_000);
+    const maxMonthlyChars = Number(env.GOOGLE_TTS_MAX_MONTHLY_CHARS);
     const tts: TTSProvider | undefined = ttsApiKey
       ? new GoogleCloudTtsProvider({
           apiKey: ttsApiKey,
           maxMonthlyChars:
             Number.isFinite(maxMonthlyChars) && maxMonthlyChars > 0
               ? maxMonthlyChars
-              : 850_000,
+              : DEFAULT_MAX_MONTHLY_CHARS,
           usageStore: new SqliteTtsUsageStore(this.kv),
         })
       : undefined;

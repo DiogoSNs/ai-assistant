@@ -24,7 +24,7 @@ Transformar a Kiki em uma assistente conversacional 100% por voz no PC antes de 
   3. O **Google Cloud Text-to-Speech (Chirp 3: HD)** oferece **1.000.000 de caracteres/mês gratuitos**, timbre 100% consistente, retorno em **MP3 leve (~25 KB)** e `fetch` puro (zero dependências externas, 100% compatível com Cloudflare Workers e ESP32-S3).
 - **Voz oficial da Kiki:** `pt-BR-Chirp3-HD-Sulafat` (escolhida em testes ao vivo pela naturalidade e equilíbrio entre os modos Descontraída e Séria).
 - **Cadência adaptada aos 5 modos:** variação sutil de `speakingRate` conforme o modo ativo (`playful: 1.04`, `serious: 1.00`, `creative: 1.06`, `focus: 1.15`, `chill: 0.92`).
-- **Trava de segurança:** limite rígido no código (`TTS_MAX_MONTHLY_CHARS`, padrão `850.000`) bem abaixo do 1 milhão gratuito + alerta de orçamento no Google Cloud Console.
+- **Trava de segurança:** limite rígido no código (`TTS_MAX_MONTHLY_CHARS`, padrão `450.000` no PC e `450.000` na nuvem, que contam separados) bem abaixo do 1 milhão gratuito + alerta de orçamento no Google Cloud Console.
 - **Fallback automático:** `GeminiTtsProvider` (caso `GOOGLE_CLOUD_TTS_API_KEY` não esteja configurada) e `speechSynthesis` nativo do navegador no painel web.
 
 ### 3. Sincronização Real da Janela de 5 Segundos (`playback_end`) e *Barge-in*
