@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kiki</string>
+    <string name="offline">Sem conexão com a Kiki.\nVou tentar de novo sozinha, ou toque aqui.</string>
+    <string name="mic_denied">Sem o microfone eu não consigo te ouvir. Libere em Configurações &gt; Apps &gt; Kiki &gt; Permissões.</string>
+</resources>

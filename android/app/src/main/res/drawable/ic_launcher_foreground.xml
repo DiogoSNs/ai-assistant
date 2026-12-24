@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- O Android recorta as bordas do ícone; o recuo mantém o rosto inteiro -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/kiki_face"
+    android:inset="14%" />
