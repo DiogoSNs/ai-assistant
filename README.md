@@ -1,172 +1,163 @@
-# Kiki — AI Desk Companion
+<p align="center">
+  <img src="docs/images/kiki.gif" width="100%" alt="Kiki: o rosto redondo dela passa por várias expressões, de feliz a brava" />
+</p>
 
-**Kiki** é uma assistente pessoal de voz e companheira virtual de mesa, construída com arquitetura desacoplada entre **Cérebro** (TypeScript + Hono + Zod + WebSocket, baseado em Web Standards pronto para Cloudflare Workers) e **Corpo** (Corpo Virtual OLED 60 FPS instalável como PWA no PC/Android e futuro hardware ESP32-S3 com tela redonda).
+A Kiki é uma assistente de voz que mora em uma tela redonda. Ela atende pelo nome, conversa em português, controla a música, a luz do quarto e o computador, e demonstra no rosto o que está sentindo. Se for bem tratada, se derrete. Se for cutucada demais, perde a paciência.
 
----
+É um projeto pessoal, feito do zero: o motor que desenha o rosto, o cérebro na nuvem, o app para Windows e o app para Android. Tudo roda em planos gratuitos.
 
-## Principais Recursos
+**TypeScript** · **Cloudflare Workers** · **Kotlin** · **Electron** · **Canvas 2D** · **WebSocket** · **Vosk**
 
-### Cérebro & Personalidade Adaptativa
-- **Roteador resiliente de LLMs:** Groq (`openai/gpt-oss-120b` com `reasoning_effort: "low"` e retentativa inteligente) com fallback automático para Google Gemini (`gemini-3.5-flash-lite`) e timeout curto.
-- **5 modos adaptativos de personalidade:** *Descontraída* (padrão), *Séria*, *Criativa*, *Foco* e *Tranquila* — com troca automática pelo contexto ou trava manual por comando de voz.
-- **Gênio próprio:** devolve o tom de quem fala com ela. Xingada, responde à altura, guarda a irritação por alguns turnos e amolece com um pedido de desculpas.
-- **Memória deslizante + memória de longo prazo:** histórico recente das 10 últimas mensagens (preservado entre sonecas) + notas/preferências persistentes locais.
-- **Expressividade facial guiada por escalas emocionais:** 19 humores no protocolo (`neutral`, `happy`, `laughing`, `loving`, `kissy`, `cool`, `curious`, `focused`, `surprised`, `shocked`, `confused`, `embarrassed`, `silly`, `winking`, `sad`, `crying`, `angry`, `furious`, `tired`) com acompanhamento do último humor usado (`lastMood`).
+## Expressões
 
-### Pipeline de Voz Natural
-- **STT (Ouvido):** Groq Whisper (`whisper-large-v3-turbo`) com filtro anti-alucinação de música/ruído ambiente.
-- **TTS (Voz):** Google Cloud Text-to-Speech Chirp 3: HD (`Sulafat`) com sanitização automática de emojis/markdown, pronúncia ajustada de `"Kiki"` (`Ki-ki`), e **trava rígida de segurança mensal persistida em disco** abaixo do free tier gratuito.
-- **Áudio firme e proteção contra música:** reprodução via Web Audio API (`decodeAudioData` + `AudioBufferSourceNode` + `GainNode`), VAD com piso de ruído adaptativo, pausa automática do player `"Kiki (Mesa)"` durante a conversa e liberação imediata do microfone ao entrar em `thinking`/`speaking`.
+São 23 rostos desenhados por código, sem imagens prontas. Cada traço é movido por molas simuladas, então uma emoção se transforma na outra em vez de simplesmente trocar.
 
-### Ferramentas & Integrações
-- **Dia a dia:** data/hora, clima (Open-Meteo + GPS opcional), busca na web (Tavily com fallback para Gemini Grounding), timers proativos com alerta visual e controle de volume da voz da Kiki.
-- **Google Multi-Contas (OAuth 2.0):** Google Calendar, Gmail (somente leitura) e Google Tasks simultaneamente em múltiplas contas.
-- **Spotify Premium:** busca/reprodução, controle de faixas/volume/playlists, seletor inteligente de dispositivos (PC/notebook, celular, TV) e player embutido `"Kiki (Mesa)"` via Web Playback SDK.
-- **Casa Inteligente & Controle do PC:** integração com Home Assistant (REST API), ponte Webhook (ex.: Android/MacroDroid), luz do quarto por Bluetooth através do app Android, simulador *Virtual Home* (5 cenas) no servidor local, controle de volume/mídia/apps no Windows e confirmação de segurança para ações críticas.
+<p align="center">
+  <img src="docs/images/expressoes.png" width="860" alt="As 23 expressões da Kiki, entre elas feliz, apaixonada, confusa, chorando, furiosa e dormindo" />
+</p>
 
-### Corpo Virtual OLED 60 FPS & PWA (`GET /`)
-- **Motor Vetorial 60 FPS (`backend/public/kiki-face.js`):** 23 expressões autorais com física de molas (*Hooke's Law*), perspectiva 3D esférica, boca sincronizada à faixa vocal real (`AnalyserNode`), moldura redonda estilo ESP32 como padrão, onda sonora estilo Arctic Monkeys *AM* (`dancing`) sincronizada com Spotify em qualquer aparelho, e apagamento suave para preto 100% OLED após 30s dormindo.
-- **Reações físicas universais:** sacudir mouse/celular → `dizzy` (`@ @`); cafuné suave no topo → `kissy` → `loving`; spam de cutucadas → `angry` → `furious` → `crying`.
-- **Suporte opcional a GIFs locais em `standby`:** escalas por toque e reações ociosas usando arquivos locais colocados pelo usuário em `backend/data/mochi-gifs/` (pasta ignorada pelo Git; o motor vetorial 60 FPS funciona 100% sozinho sem depender de GIFs externos).
-- **Estúdio Técnico em `/voice`:** painel completo para depuração de voz, OAuth Google/Spotify, Casa Inteligente e logs WebSocket.
+## Reações ao toque
 
-### Deploy na Nuvem 24/7 (Cloudflare Workers — Etapa 6A)
-- **Worker único + SQLite Durable Object (`KikiBrainDO`):** todo o cérebro, WebSocket (`/ws`), Static Assets (`/` e `/voice`), tokens OAuth, cota de TTS, notas de memória e GIFs privados opcionais rodam 24/7 na borda da Cloudflare no plano gratuito.
-- **Proteção por PIN (`KIKI_ACCESS_PIN`):** tela OLED de desbloqueio com comparação em tempo constante (Web Crypto SHA-256) e cookie `HttpOnly; SameSite=Lax; Secure` de 90 dias.
-- **PIN obrigatório:** sem o segredo `KIKI_ACCESS_PIN`, a versão publicada responde 503 e não abre para ninguém. Confira com `npx wrangler secret list` e configure com `npx wrangler secret put KIKI_ACCESS_PIN`. Cinco PINs errados bloqueiam novas tentativas por 15 minutos.
-- **Chave do cookie obrigatória:** o cookie é assinado com o segredo `KIKI_SESSION_SECRET`, porque um cookie feito só do PIN poderia ser calculado por qualquer pessoa. Gere e configure com `node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))" | npx wrangler secret put KIKI_SESSION_SECRET`. Trocar a chave ou o PIN desconecta todos os aparelhos.
-- **Comandos úteis:**
-```bash
-cd backend
-npm run cf:types   # regenera worker-configuration.d.ts
-npm run cf:deploy  # publica no Cloudflare Workers
+Ela percebe como está sendo tratada. O círculo azul mostra o dedo ou o mouse.
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/images/carinho.gif" width="250" alt="Carinho no topo da tela: ela fecha os olhos e depois se apaixona" /></td>
+    <td align="center" width="33%"><img src="docs/images/cutucadas.gif" width="250" alt="Cutucadas seguidas: ela fica brava, furiosa e então chora" /></td>
+    <td align="center" width="33%"><img src="docs/images/sacudir.gif" width="250" alt="Sacudida: os olhos viram espirais" /></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><b>Carinho</b><br />Primeiro ela só curte. Se continuar, se apaixona.</td>
+    <td align="center" valign="top"><b>Cutucadas</b><br />Fica brava, depois furiosa, e acaba chorando. Um carinho acalma.</td>
+    <td align="center" valign="top"><b>Sacudida</b><br />Vale balançar o celular ou o mouse.</td>
+  </tr>
+</table>
+
+## Durante a conversa
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="docs/images/ouvindo.gif" width="190" alt="Ouvindo: olhos atentos e cabeça inclinada" /></td>
+    <td align="center" width="25%"><img src="docs/images/pensando.gif" width="190" alt="Pesquisando: olhos focados e uma lupa no canto" /></td>
+    <td align="center" width="25%"><img src="docs/images/falando.gif" width="190" alt="Falando: a boca se move com a voz" /></td>
+    <td align="center" width="25%"><img src="docs/images/musica.gif" width="190" alt="Música tocando: o rosto vira uma onda sonora" /></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><b>Ouvindo</b></td>
+    <td align="center" valign="top"><b>Pesquisando</b><br />O ícone muda com a tarefa.</td>
+    <td align="center" valign="top"><b>Falando</b><br />A boca segue o volume da voz.</td>
+    <td align="center" valign="top"><b>Música no Spotify</b></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/sono.gif" width="190" alt="Sem companhia, ela cansa, boceja e dorme" /><br />
+  <b>Sem ninguém por perto</b>, ela cansa, boceja e pega no sono.
+</p>
+
+## No celular e no PC
+
+No Android, ela ouve "Kiki" mesmo com a tela apagada: acende, responde e se recolhe. O botão de microfone é opcional.
+
+<p align="center">
+  <img src="docs/images/celular.png" width="780" alt="App Android: o rosto em tela cheia, a conversa e as opções de aparência" />
+</p>
+
+No Windows, é uma janela redonda que flutua sobre os outros programas e se abre em um painel quando preciso. `Alt + K` chama a Kiki de qualquer lugar.
+
+<p align="center">
+  <img src="docs/images/desktop.png" width="820" alt="App para Windows: a janela redonda e o painel de conversa aberto" />
+</p>
+
+## O que ela faz
+
+| Área | O que dá para pedir |
+| :--- | :--- |
+| **Conversa** | Cinco modos de personalidade, memória do que foi dito e de fatos que o usuário pede para guardar |
+| **Dia a dia** | Lembretes, previsão do tempo, busca na web, piadas |
+| **Google** | Agenda, tarefas e leitura do Gmail, em mais de uma conta |
+| **Spotify** | Busca, playlists, volume e escolha do aparelho em que a música toca |
+| **Computador** | Volume, mídia e aplicativos. Desligar, bloquear ou fechar algo pede confirmação |
+| **Casa** | Luz do quarto por Bluetooth, Home Assistant e webhooks |
+
+## Como funciona
+
+O cérebro fica na nuvem e os aparelhos são corpos: cada um envia o que ouviu e recebe texto, voz e emoção pela mesma conexão. Por isso a personalidade, as contas conectadas e o que ela guardou na memória são os mesmos em todo lugar.
+
+```mermaid
+flowchart LR
+    subgraph corpos [Corpos]
+        A["Android<br/>Kotlin"]
+        W["Windows<br/>Electron"]
+        N["Navegador<br/>PWA"]
+    end
+    subgraph nuvem [Cloudflare]
+        S["Sessão<br/>estados e turnos"]
+        C["Cérebro<br/>personalidade, memória<br/>e ferramentas"]
+        D[("SQLite")]
+    end
+    A <-->|WebSocket| S
+    W <-->|WebSocket| S
+    N <-->|WebSocket| S
+    S <--> C
+    C <--> D
+    S --> V["Whisper e<br/>Google TTS"]
+    C --> L["Groq<br/>reserva: Gemini"]
+    C --> E["Google, Spotify,<br/>clima, web, casa"]
 ```
-- **Copiar os dados deste computador para a nuvem:** `scripts/sync-cloud.mjs` envia só o que ainda não existe lá. Com `--forcar`, os dados do computador substituem os da nuvem.
 
----
+## Problemas que valeram a pena
 
-## Como Rodar Localmente
+**Um nome que o reconhecedor não conhece.** O modelo de voz offline em português escreve "que" ou "que que" quando ouve "Kiki". Escolher entre palavras prontas fazia 85 de 100 frases comuns com "que" chamarem a assistente. A solução foi transcrever livremente e contar as sílabas pelos picos de volume: nos testes com vozes sintéticas, os alarmes falsos caíram para 1 em 100, e 78 de 80 chamados foram ouvidos. [ADR 009](docs/adrs/009-escuta-no-celular.md)
 
-### Pré-requisitos
-- Node.js 22+
-- Chaves de API em `backend/.env` (use `backend/.env.example` como referência)
+**Ouvir o tempo todo sem gastar a bateria.** O reconhecedor só trabalha quando há som acima do ruído de fundo. Em um quarto quieto, o uso caiu de 32% para cerca de 4% de um núcleo do processador.
+
+**Uma lâmpada que só obedece ao app do fabricante.** Ela não tem Wi-Fi, só Bluetooth, e o fabricante não documenta o formato. O app Android reproduz os anúncios Bluetooth que a lâmpada espera, com contador e verificação de erro refeitos a cada comando, e só diz que deu certo depois que ela confirma. [ADR 005](docs/adrs/005-casa-inteligente.md)
+
+**Uma IA educada demais.** Modelos de linguagem respondem a um insulto com gentileza. A irritação da Kiki é calculada fora do modelo, dura alguns turnos e só passa com o tempo ou com um pedido de desculpas. [ADR 002](docs/adrs/002-cerebro-llm.md)
+
+**Custo zero de verdade.** Quando um provedor de IA falha ou atinge o limite, outro assume. A voz tem uma trava mensal abaixo da cota gratuita.
+
+## Rodando o projeto
+
+Precisa do Node.js 22 ou mais novo e das chaves de API listadas em [`backend/.env.example`](backend/.env.example), que deve ser copiado para `backend/.env`.
 
 ```bash
 cd backend
 npm install
-npm run dev
-```
-
-- **Corpo Virtual (principal):** `http://localhost:3001/`
-- **Estúdio Técnico / OAuth:** `http://localhost:3001/voice`
-
-O servidor local atende só este computador. Para abrir na rede de casa, defina `HOST=0.0.0.0` e um `KIKI_ACCESS_PIN` no `.env` (sem o PIN ele se recusa a iniciar).
-
-### Testes e Verificação de Tipos
-```bash
-cd backend
-npm run typecheck
+npm run dev     # http://localhost:3001
 npm test
 ```
 
----
+O [guia de instalação](docs/instalacao.md) explica a publicação na nuvem e os apps para Windows e Android.
 
-## App de Mesa no Windows (`desktop/`)
+## Estrutura
 
-Janela redonda flutuante que usa a Kiki da nuvem, escuta a palavra "Kiki" sem internet e controla o PC.
+| Pasta | Conteúdo |
+| :--- | :--- |
+| [`backend/`](backend/) | Cérebro, sessão, ferramentas e a página com o rosto |
+| [`desktop/`](desktop/) | App para Windows e escuta offline |
+| [`android/`](android/) | App para Android, escuta com a tela apagada e luz por Bluetooth |
+| [`docs/`](docs/) | Instalação, protocolo e decisões de arquitetura |
 
-```bash
-cd desktop
-npm install
-npm run setup:model  # baixa o modelo offline da palavra "Kiki"
-npm start            # abre a Kiki
-npm run shortcut     # cria o atalho
-```
+As decisões do projeto estão registradas em ordem:
+[fundação](docs/adrs/001-fundacao.md),
+[cérebro](docs/adrs/002-cerebro-llm.md),
+[voz](docs/adrs/003-pipeline-voz.md),
+[ferramentas](docs/adrs/004-ferramentas.md),
+[casa inteligente](docs/adrs/005-casa-inteligente.md),
+[corpo virtual](docs/adrs/006-corpo-virtual.md),
+[nuvem](docs/adrs/007-nuvem-cloudflare.md),
+[app para Windows](docs/adrs/008-app-desktop-windows.md) e
+[escuta no celular](docs/adrs/009-escuta-no-celular.md).
+O contrato entre o cérebro e os corpos está em [protocolo](docs/protocol.md).
 
-`Alt + K` chama ou interrompe a Kiki de qualquer programa. Para testar com o servidor local, defina `KIKI_URL=http://localhost:3001`.
+O próximo corpo planejado é físico: uma telinha redonda com ESP32-S3.
 
----
+## Inspirações
 
-## App Android (`android/`)
+O código do rosto foi escrito do zero, com referência visual em:
 
-App em Kotlin que abre a Kiki da nuvem em tela cheia, com microfone, som e aviso de falta de internet. Ela ouve "Kiki" mesmo com a **tela apagada**, acende a tela e já começa a escutar; o botão de microfone continua como opção. Funciona do Android 13 em diante.
-
-- **Pré-requisitos:** Java 21, ferramentas do Android (SDK) e a **Depuração USB** ligada no celular.
-- Crie `android/local.properties` com o caminho do SDK, por exemplo `sdk.dir=C\:/Users/voce/AppData/Local/Android/Sdk`.
-- Baixe o modelo de voz, o mesmo do app do PC: `npm install` e `npm run setup:model` dentro de `desktop/`.
-
-```bash
-cd android
-./gradlew installRelease                                    # monta e instala pelo cabo
-./gradlew installDebug -PkikiUrl=http://localhost:3001      # testa com o servidor do PC
-adb reverse tcp:3001 tcp:3001                               # deixa o celular enxergar o PC
-```
-
-### Ouvir "Kiki" com a tela apagada
-
-Na primeira abertura o app pede microfone, notificações, "aparecer sobre outros apps" e uso da bateria sem restrição. Enquanto ele escuta, uma notificação fixa fica visível, com o botão **Parar de ouvir**. Para encerrar tudo, use **Fechar a Kiki**, no fim do painel: ela só volta a ouvir quando o app for aberto. Depois de reiniciar o celular ou atualizar o app, ela aparece por um instante, volta a ouvir e se recolhe; em aparelhos realme e parecidos, isso exige liberar a **Inicialização automática** do app nos ajustes do celular. O reconhecimento é feito no próprio celular, sem internet. Detalhes no [ADR 009](docs/adrs/009-escuta-no-celular.md).
-
-Dá para fazer o pedido junto com o nome ("Kiki, que horas são?"). Se o celular e o PC ouvirem ao mesmo tempo, só o primeiro responde. Em **Aparência**, dá para esconder o **Botão de microfone** (a conversa fica só por voz) e manter a **Tela sempre ligada**; as escolhas ficam guardadas.
-
-### Luz do quarto por Bluetooth
-
-O app liga e desliga lâmpadas Tuya que só funcionam por Bluetooth, sem abrir o app da Tuya. O pedido pode ser feito no celular ou no PC, mas o app da Kiki precisa estar **aberto no celular**, perto da lâmpada. Se a tela estiver apagada, ela acende para cumprir o pedido e apaga logo depois. Brilho e cor ainda não são controlados.
-
-Os sinais são captados do botão ligar/desligar do app da Tuya e ficam só em `android/local.properties`, que não vai para o Git:
-
-```properties
-luz.ligar=<26 bytes em hexadecimal>
-luz.desligar=<26 bytes em hexadecimal>
-```
-
-Sem essas linhas o app funciona normalmente, só não controla a luz. Detalhes no [ADR 005](docs/adrs/005-casa-inteligente.md).
-
-O app é assinado com a chave de testes deste computador (`~/.android/debug.keystore`). Ao instalar por outro PC, desinstale o app antes.
-
----
-
-## Instalar a Kiki como Aplicativo no PC ou Android (PWA)
-
-A interface em `/` já inclui `manifest.json`, ícone SVG e *Screen Wake Lock*:
-
-1. **Windows (Chrome / Edge):**
-   - Abra `http://localhost:3001/` → menu (`⋮` no Chrome ou `⋯` no Edge) → **Instalar página como aplicativo** (ou **Aplicativos → Instalar este site como um aplicativo**).
-   - A Kiki passa a abrir em uma **janela própria de aplicativo**, sem abas nem barra de endereço.
-   - *(Dica)* Com o **Microsoft PowerToys** instalado, pressione **`Win + Ctrl + T`** na janela da Kiki para fixá-la **sempre por cima** em um cantinho da tela.
-2. **Android:**
-   - Abra no Chrome → menu `⋮` → **Adicionar à tela inicial** para usar em tela cheia como companheira de mesa (a tela não apaga enquanto ela estiver acordada).
-
----
-
-## GIFs Opcionais de Standby (Uso Pessoal)
-
-Para manter este repositório leve e respeitar integralmente os direitos autorais de terceiros, **nenhum GIF de terceiros é versionado neste repositório** (`backend/data/mochi-gifs/` está no `.gitignore`).
-
-Se você quiser ativar animações GIF extras em `standby` localmente (para uso pessoal):
-1. Crie a pasta `backend/data/mochi-gifs/`.
-2. Adicione seus arquivos `.gif` lá dentro (o backend detecta e organiza automaticamente em escalas emocionais via `GET /api/mochi-gifs`).
-3. Sem essa pasta, a Kiki opera 100% com o motor vetorial 60 FPS nativo.
-
----
-
-## Créditos & Inspirações Visuais
-
-O motor vetorial 60 FPS da Kiki foi escrito do zero em Canvas 2D, com inspiração estética em projetos incríveis da comunidade de *desk companions*:
-- **[Contraill/mochi](https://github.com/Contraill/mochi)** — referência para o sistema de escalas de reações em `standby` e estética OLED *squircle*. *(Nota de licença: o código do `Contraill/mochi` é MIT, mas os GIFs originais de rostos da pasta `Faces/` pertencem à marca **Dasai** para uso estritamente pessoal e, por isso, não são redistribuídos aqui.)*
-- **`summerr.exe`** — inspiração para a física elástica de molas, perspectiva 3D esférica dos olhos e reação de tontura ao sacudir.
-- **`txp666/otto-emoji-gif-component`** — inspiração para expressões minimalistas em alto contraste.
-
----
-
-## Documentação & ADRs
-
-- [Contrato de Comunicação WebSocket (v1)](docs/protocol.md)
-- [ADR #001 — Fundação, Stack e Contrato](docs/adrs/001-fundacao.md)
-- [ADR #002 — Cérebro Conversacional e Personalidade Adaptativa](docs/adrs/002-cerebro-llm.md)
-- [ADR #003 — Pipeline de Voz (STT + TTS)](docs/adrs/003-pipeline-voz.md)
-- [ADR #004 — Motor de Ferramentas e Integrações](docs/adrs/004-ferramentas.md)
-- [ADR #005 — Casa Inteligente e Controle do PC](docs/adrs/005-casa-inteligente.md)
-- [ADR #006 — O Corpo Virtual da Kiki (Motor Vetorial 60 FPS + PWA)](docs/adrs/006-corpo-virtual.md)
-- [ADR #007 — Nuvem 24/7 no Cloudflare Workers + SQLite Durable Object](docs/adrs/007-nuvem-cloudflare.md)
-- [ADR #008 — App Desktop Redondo no Windows (Electron)](docs/adrs/008-app-desktop-windows.md)
-- [ADR #009 — Escuta de "Kiki" no Celular, com a Tela Apagada](docs/adrs/009-escuta-no-celular.md)
+- [Contraill/mochi](https://github.com/Contraill/mochi), pelas escalas de reação e pelos olhos arredondados. Os GIFs originais daquele projeto pertencem à marca Dasai e não são distribuídos aqui.
+- `summerr.exe`, pela física elástica e pela tontura ao sacudir.
+- `txp666/otto-emoji-gif-component`, pelas expressões minimalistas em alto contraste.
