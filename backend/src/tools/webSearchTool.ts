@@ -146,7 +146,7 @@ export function createWebSearchTool(
   return {
     name: "web_search",
     description:
-      "Pesquisa informações atualizadas na internet. Use engine='auto' (padrão rápido via Tavily) para fatos simples, notícias, placares, preços ou piadas; use engine='gemini' e deep=true quando a pergunta exigir cruzar várias fontes, regulamentos, dados específicos de faculdade/cursos/PDFs (ex.: grade curricular ou horas de extensão) ou quando o usuário pedir explicitamente para buscar pelo Gemini.",
+      "Pesquisa informações atualizadas na internet. Use engine='auto' (padrão rápido via Tavily) para fatos simples, notícias, placares ou preços; use engine='gemini' e deep=true quando a pergunta exigir cruzar várias fontes, regulamentos, dados específicos de faculdade/cursos/PDFs (ex.: grade curricular ou horas de extensão) ou quando o usuário pedir explicitamente para buscar pelo Gemini.",
     activity: "searching_web",
     jsonSchema: {
       type: "object",

@@ -6,6 +6,7 @@ import { dateTimeTool } from "./dateTimeTool.js";
 import { createGoogleCalendarTools } from "./google/calendarTools.js";
 import { createGmailReadTool } from "./google/gmailTools.js";
 import { createGoogleTasksTools } from "./google/tasksTools.js";
+import { createJokeTool } from "./jokeTool.js";
 import { createLongTermMemoryTools } from "./memoryTools.js";
 import { createPcControlTool } from "./pcTools.js";
 import { ToolRegistry } from "./registry.js";
@@ -48,6 +49,7 @@ export function createToolCatalog(options: ToolCatalogOptions): ToolRegistry {
       geminiModel: options.geminiModel?.trim(),
     }),
   );
+  if (tavilyApiKey) tools.register(createJokeTool(tavilyApiKey));
   tools.register(timerTool);
   tools.register(assistantVolumeTool);
 
