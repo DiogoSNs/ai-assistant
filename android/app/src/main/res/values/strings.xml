@@ -5,4 +5,12 @@
     <string name="mic_denied">Sem o microfone eu não consigo te ouvir. Libere em Configurações &gt; Apps &gt; Kiki &gt; Permissões.</string>
     <string name="light_permission">Preciso da permissão de Bluetooth (dispositivos por perto) no celular. Libere e peça de novo.</string>
     <string name="light_background">Não mexi na luz: a Kiki precisa estar aberta na tela do celular, com a tela ligada.</string>
+    <string name="wake_channel">Escuta da Kiki</string>
+    <string name="wake_title">Kiki está te esperando</string>
+    <string name="wake_text">Diga \"Kiki\" para conversar.</string>
+    <string name="wake_stop">Parar de ouvir</string>
+    <string name="overlay_title">Abrir quando você chamar</string>
+    <string name="overlay_text">Para a tela acender quando você disser \"Kiki\", ligue a chave da Kiki na próxima tela (\"Aparecer sobre outros apps\") e depois volte.</string>
+    <string name="overlay_ok">Liberar</string>
+    <string name="overlay_later">Agora não</string>
 </resources>
