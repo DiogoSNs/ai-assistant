@@ -16,6 +16,7 @@ Transformar a Kiki em uma assistente conversacional 100% por voz no PC antes de 
 - **Em `standby`:** no cliente web local, a Web Speech API monitora passivamente apenas a palavra-chave `"Kiki"` (custo zero de API). No futuro ESP32, essa função será substituída pelo `ESP-SR` no chip.
 - **Em `listening` (comando real / janela de 5s / botão Debug):** o cliente grava o áudio do microfone com detecção automática de silêncio (VAD por nível RMS via Web Audio API) e envia o clipe para o backend.
 - **Backend STT:** `GroqSttProvider` chama `whisper-large-v3-turbo` via `fetch` + `FormData` nativos (Web Standards, compatível com Cloudflare Workers), com `language: "pt"`.
+- **Reservas gratuitas (dezembro de 2026):** a Groq limita cada modelo a 100 falas por dia. Quando a cota acaba, `sttChain.ts` passa para `whisper-large-v3` (cota própria) e depois para o Gemini, e volta sozinho quando ela renova. O Gemini precisa dizer primeiro se há fala: sem isso, inventava uma frase ao ouvir silêncio.
 
 ### 2. Falar (TTS): Google Cloud Text-to-Speech (`pt-BR-Chirp3-HD-Sulafat`) + Trava Mensal + Fallback
 - **Spikes técnicos validados:**

@@ -35,7 +35,7 @@ export class AllProvidersFailedError extends Error {
   }
 }
 
-function formatWait(ms: number): string {
+export function formatWait(ms: number): string {
   const minutes = Math.ceil(ms / 60_000);
   return minutes <= 1 ? "1 minuto" : `uns ${minutes} minutos`;
 }

@@ -1,3 +1,4 @@
+import { ProviderHttpError } from "../brain/types.js";
 import type { STTProvider, STTResult } from "./types.js";
 
 export interface GroqSttProviderOptions {
@@ -72,12 +73,7 @@ export class GroqSttProvider implements STTProvider {
       signal,
     });
 
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => "");
-      throw new Error(
-        `Groq STT erro ${response.status}: ${errorText.slice(0, 200)}`,
-      );
-    }
+    if (!response.ok) throw await ProviderHttpError.from("Groq STT", response);
 
     const data = (await response.json()) as { text?: string };
     return {

@@ -28,7 +28,7 @@ import {
   FileTtsUsageStore,
   GoogleCloudTtsProvider,
 } from "../voice/googleCloudTtsProvider.js";
-import { GroqSttProvider } from "../voice/groqSttProvider.js";
+import { createSttProvider } from "../voice/sttChain.js";
 import {
   DEFAULT_KIKI_VOICE,
   type STTProvider,
@@ -117,7 +117,7 @@ export function createRouterFromEnv(env: NodeJS.ProcessEnv = process.env): {
 
 /**
  * Instancia os provedores de voz (STT e TTS) a partir do ambiente.
- * - STT: Groq Whisper (`whisper-large-v3-turbo`) quando GROQ_API_KEY estiver presente.
+ * - STT: Groq Whisper, com o Gemini de reserva (ver `sttChain.ts`).
  * - TTS: prioriza Google Cloud TTS (Chirp 3: HD — 1M chars/mês grátis) quando
  *   GOOGLE_CLOUD_TTS_API_KEY estiver configurada; caso contrário usa Gemini TTS.
  */
@@ -128,16 +128,14 @@ export function createVoiceProvidersFromEnv(
   tts?: TTSProvider;
   defaultVoice: string;
 } {
-  const groqKey = env.GROQ_API_KEY?.trim();
   const cloudTtsKey = env.GOOGLE_CLOUD_TTS_API_KEY?.trim();
   const geminiKey = env.GEMINI_API_KEY?.trim();
 
-  const stt = groqKey
-    ? new GroqSttProvider({
-        apiKey: groqKey,
-        model: env.GROQ_STT_MODEL?.trim() || undefined,
-      })
-    : undefined;
+  const stt = createSttProvider({
+    groqApiKey: env.GROQ_API_KEY,
+    groqModel: env.GROQ_STT_MODEL,
+    geminiApiKey: env.GEMINI_API_KEY,
+  });
 
   let tts: TTSProvider | undefined;
   if (cloudTtsKey) {

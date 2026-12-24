@@ -46,7 +46,7 @@ import {
   GoogleCloudTtsProvider,
   type TtsUsageRecord,
 } from "./voice/googleCloudTtsProvider.js";
-import { GroqSttProvider } from "./voice/groqSttProvider.js";
+import { createSttProvider } from "./voice/sttChain.js";
 import { DEFAULT_KIKI_VOICE, type STTProvider, type TTSProvider } from "./voice/types.js";
 import {
   SqliteGoogleTokenStore,
@@ -173,9 +173,10 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
     const router = new LLMRouter({ providers });
 
     // 2. Voz (Groq Whisper + Google Cloud TTS com cota persistida no SQLite!)
-    const stt: STTProvider | undefined = env.GROQ_API_KEY?.trim()
-      ? new GroqSttProvider({ apiKey: env.GROQ_API_KEY.trim() })
-      : undefined;
+    const stt = createSttProvider({
+      groqApiKey: env.GROQ_API_KEY,
+      geminiApiKey: env.GEMINI_API_KEY,
+    });
 
     const ttsApiKey =
       env.GOOGLE_CLOUD_TTS_API_KEY?.trim() ||
