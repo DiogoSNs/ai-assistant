@@ -11,6 +11,7 @@ import {
   type ClientMessage,
   type PersonaMode,
   type ServerMessage,
+  type Speaker,
 } from "../protocol/messages.js";
 import { ConfirmationManager } from "../tools/confirmationManager.js";
 import type { DeviceLocation } from "../tools/types.js";
@@ -43,6 +44,8 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
 /** Tempo máximo ouvindo sem nenhum sinal do cliente (ex.: microfone travou). */
 const LISTENING_WATCHDOG_MS = 60_000;
 
+/** Quanto esperar pela conferência de voz depois que a transcrição ficou pronta. */
+const SPEAKER_WAIT_MS = 1_500;
 /** Folga + tempo por caractere para o áudio tocar antes de desistir do `playback_end`. */
 const PLAYBACK_WATCHDOG_BASE_MS = 15_000;
 const PLAYBACK_WATCHDOG_PER_CHAR_MS = 120;
@@ -137,6 +140,7 @@ export class AssistantSession {
 
   private followUpTimer: ReturnType<typeof setTimeout> | null = null;
   private standbyTimer: ReturnType<typeof setTimeout> | null = null;
+  private voiceCheck: { id: number; resolve: (who: Speaker) => void } | null = null;
   private playbackTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly scheduledTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly confirmation = new ConfirmationManager();
@@ -311,11 +315,15 @@ export class AssistantSession {
         return;
 
       case "user_text":
-        await this.handleUserText(message.text);
+        await this.handleUserText(message.text, undefined, message.speaker);
         return;
 
       case "user_audio":
-        await this.handleUserAudio(message.audioBase64, message.mimeType);
+        await this.handleUserAudio(message.audioBase64, message.mimeType, message.voiceCheck);
+        return;
+
+      case "speaker":
+        if (this.voiceCheck?.id === message.voiceCheck) this.voiceCheck.resolve(message.who);
         return;
 
       case "pc_command_result":
@@ -352,7 +360,9 @@ export class AssistantSession {
   private async handleUserAudio(
     audioBase64: string,
     mimeType: string,
+    voiceCheckId?: number,
   ): Promise<void> {
+    const speakerCheck = voiceCheckId === undefined ? undefined : this.expectSpeaker(voiceCheckId);
     if (this.state === "sleeping") {
       this.emit({
         type: "error",
@@ -404,7 +414,9 @@ export class AssistantSession {
       }
 
       this.emit({ type: "transcript", text });
-      await this.handleUserText(text, turnId);
+      const speaker = await this.waitForSpeaker(speakerCheck);
+      if (this.isTurnStale(turnId)) return;
+      await this.handleUserText(text, turnId, speaker);
     } catch (err) {
       // Todo cancelamento intencional troca o turno; abortado com turno ativo = estourou o tempo
       if (this.isTurnStale(turnId)) return;
@@ -424,6 +436,26 @@ export class AssistantSession {
     }
   }
 
+  private expectSpeaker(id: number): Promise<Speaker> {
+    return new Promise((resolve) => {
+      this.voiceCheck = { id, resolve };
+    });
+  }
+
+  /** A conferência corre junto com a transcrição; se demorar demais, segue sem saber quem é. */
+  private async waitForSpeaker(check?: Promise<Speaker>): Promise<Speaker | undefined> {
+    if (!check) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLate = new Promise<Speaker>((resolve) => {
+      timer = setTimeout(() => resolve("unsure"), SPEAKER_WAIT_MS);
+    });
+    try {
+      return await Promise.race([check, tooLate]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /**
    * Processa uma fala/texto do usuário usando o BrainService (LLM + Personalidade + Memória)
    * e, se o cliente suportar áudio, sintetiza a resposta em MP3 via TTSProvider.
@@ -431,6 +463,7 @@ export class AssistantSession {
   private async handleUserText(
     text: string,
     inheritedTurnId?: number,
+    speaker?: Speaker,
   ): Promise<void> {
     if (this.state === "sleeping") {
       this.emit({
@@ -452,7 +485,8 @@ export class AssistantSession {
     // Comando explícito de descanso encerra a conversa e vai para 'sleeping'
     if (isSleepCommand(text)) {
       const currentMode = this.brain.currentMode;
-      const { text: goodbye, mood } = pickGoodbye(currentMode, this.brain.isFuming);
+      const { text, mood } = pickGoodbye(currentMode, this.brain.isFuming);
+      const goodbye = this.brain.addressTo(speaker, text);
 
       this.transition("speaking", mood, undefined, false, "sleep_ack");
       this.emit({
@@ -486,6 +520,7 @@ export class AssistantSession {
       // 2. Consulta o cérebro (Groq -> Gemini) com suporte a ferramentas, atividade e cancelamento real
       const turn = await this.brain.respond(text, {
         location: this.location,
+        speaker,
         signal: controller.signal,
         onActivity: (activity, toolName) => {
           if (this.isTurnStale(turnId)) return;

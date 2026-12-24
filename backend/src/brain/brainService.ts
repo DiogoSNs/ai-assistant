@@ -4,6 +4,7 @@ import type {
   AssistantActivity,
   AssistantMood,
   PersonaMode,
+  Speaker,
 } from "../protocol/messages.js";
 import type { ConfirmationManager } from "../tools/confirmationManager.js";
 import type { ToolRegistry } from "../tools/registry.js";
@@ -25,6 +26,7 @@ import {
   buildSystemPrompt,
   detectExplicitModeLock,
 } from "./personality.js";
+import { describeSpeaker, dropOwnerName, labelSpeech } from "./speaker.js";
 import type { ChatMessage } from "./types.js";
 
 const MAX_TOOL_ITERATIONS = 3;
@@ -42,6 +44,8 @@ export interface BrainServiceOptions {
 export interface RespondRuntimeOptions {
   /** Localização em tempo real do dispositivo (usada pelo clima/contexto). */
   location?: DeviceLocation;
+  /** De quem é a voz. Sem conferência (texto digitado, por exemplo), presume o dono. */
+  speaker?: Speaker;
   /** Callback disparado sempre que a Kiki acionar uma ferramenta com atividade visual. */
   onActivity?: (activity: AssistantActivity, toolName: string) => void;
   /** Callback para agendar timers/lembretes na sessão ativa. */
@@ -134,6 +138,11 @@ export class BrainService {
     return this.temper.isFuming;
   }
 
+  /** Ajusta uma fala a quem vai ouvi-la: o nome do dono é só dele. */
+  public addressTo(speaker: Speaker | undefined, text: string): string {
+    return speaker && speaker !== "owner" ? dropOwnerName(text, this.profile) : text;
+  }
+
   /** Quantidade atual de mensagens guardadas na memória recente. */
   public getMemorySize(): number {
     return this.memory.size();
@@ -156,7 +165,10 @@ export class BrainService {
     if (isClearMemoryCommand(userText)) {
       this.memory.clear();
       return {
-        text: `Pronto, ${this.profile.nickname}! Apaguei nossa conversa recente. Pode mandar o próximo assunto!`,
+        text: this.addressTo(
+          runtime.speaker,
+          `Pronto, ${this.profile.nickname}! Apaguei nossa conversa recente. Pode mandar o próximo assunto!`,
+        ),
         mood: "happy",
         mode: this.currentMode,
         modeLocked: this.modeLocked,
@@ -191,12 +203,14 @@ export class BrainService {
         timeZone: this.timeZone,
       }) +
       this.temper.describe(this.currentMode, this.modeLocked) +
+      describeSpeaker(runtime.speaker, this.profile) +
       pendingSafetyNotice;
 
+    const labeledText = labelSpeech(runtime.speaker, userText, this.profile);
     const messages: ChatMessage[] = [
       { role: "system", content: systemPrompt },
       ...this.memory.getHistory(),
-      { role: "user", content: userText },
+      { role: "user", content: labeledText },
     ];
 
     const toolSpecs = this.tools?.hasTools() ? this.tools.getSpecs() : undefined;
@@ -235,13 +249,14 @@ export class BrainService {
         }
 
         // Registra apenas o turno final na memória deslizante (mantém no máximo 10 mensagens)
-        this.memory.add("user", userText);
-        this.memory.add("assistant", reply.text);
+        const text = this.addressTo(runtime.speaker, reply.text);
+        this.memory.add("user", labeledText);
+        this.memory.add("assistant", text);
         const mood = this.temper.matchMood(reply.mood);
         this.lastMood = mood;
 
         return {
-          text: reply.text,
+          text,
           mood,
           mode: this.currentMode,
           modeLocked: this.modeLocked,

@@ -71,6 +71,10 @@ export const AssistantMoodSchema = z.enum([
 ]);
 export type AssistantMood = z.infer<typeof AssistantMoodSchema>;
 
+/** De quem é a voz, segundo o aparelho: do dono, de outra pessoa, ou não deu para saber. */
+export const SpeakerSchema = z.enum(["owner", "other", "unsure"]);
+export type Speaker = z.infer<typeof SpeakerSchema>;
+
 /** Preferência de provedor de IA na sessão (autonomia de voz da Kiki). */
 export const AiProviderPreferenceSchema = z.enum(["auto", "groq", "gemini"]);
 export type AiProviderPreference = z.infer<typeof AiProviderPreferenceSchema>;
@@ -183,6 +187,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("user_text"),
     text: z.string().trim().min(1).max(4_000),
+    /** Só vem quando o texto foi ditado e o aparelho sabe conferir vozes. */
+    speaker: SpeakerSchema.optional(),
   }),
 
   /** Áudio gravado da fala do usuário (Base64) para transcrição STT no backend. */
@@ -190,6 +196,15 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("user_audio"),
     audioBase64: z.string().min(1).max(10_000_000),
     mimeType: z.string().default("audio/webm"),
+    /** Número desta conferência de voz: o resultado chega depois, em `speaker`. */
+    voiceCheck: z.number().int().nonnegative().optional(),
+  }),
+
+  /** Resultado da conferência de voz, feita no aparelho enquanto a fala é transcrita. */
+  z.object({
+    type: z.literal("speaker"),
+    voiceCheck: z.number().int().nonnegative(),
+    who: SpeakerSchema,
   }),
 
   /** Avisa que o alto-falante terminou de tocar a resposta (inicia a janela de 5s). */
