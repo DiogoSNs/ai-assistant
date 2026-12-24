@@ -1793,6 +1793,46 @@
     } catch {}
   }
 
+  // Uma versão nova publicada só valia ao fechar e abrir a Kiki; agora a página troca sozinha
+  const PAGE_FILES = ["/", "/kiki-app.js", "/kiki-face.js"];
+  const UPDATE_CHECK_MS = 30 * 60_000;
+  let updateCheckTimer = null;
+  let outdated = false;
+  let serverVersion = null;
+
+  /** Identifica a versão dos arquivos: a que está em uso ("force-cache") ou a do servidor. */
+  async function pageVersion(cache) {
+    const tags = await Promise.all(
+      PAGE_FILES.map(async (file) => {
+        const res = await fetch(file, { cache });
+        return res.ok ? res.headers.get("etag")?.replace(/^W\//, "") : null;
+      }),
+    );
+    return tags.every(Boolean) ? tags.join() : null;
+  }
+  const loadedVersion = pageVersion("force-cache").catch(() => null);
+
+  async function checkForUpdate() {
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = setTimeout(checkForUpdate, UPDATE_CHECK_MS);
+    const [loaded, current] = await Promise.all([
+      loadedVersion,
+      pageVersion("no-store").catch(() => null),
+    ]);
+    // Guarda a versão que motivou a troca, para nunca recarregar duas vezes pela mesma
+    outdated = Boolean(loaded && current && loaded !== current && readPrefs().reloadedFor !== current);
+    if (outdated) serverVersion = current;
+    reloadIfOutdated();
+  }
+
+  /** Só em repouso, com o painel fechado e sem música tocando pela própria página. */
+  function reloadIfOutdated() {
+    const idle = currentState === "standby" || currentState === "sleeping";
+    if (!outdated || !idle || drawer.classList.contains("open") || spotifyPlayerIsPlaying) return;
+    savePref("reloadedFor", serverVersion);
+    location.reload();
+  }
+
   function reconnectNow() {
     if (ws && ws.readyState <= WebSocket.OPEN) return;
     wsFailures = 0;
@@ -1888,6 +1928,9 @@
           }
           flushPendingTexts();
           if (Date.now() < wakePendingUntil) callKiki();
+          // Publicar derruba as conexões: logo depois de voltar é a hora mais provável de haver novidade
+          clearTimeout(updateCheckTimer);
+          updateCheckTimer = setTimeout(checkForUpdate, 60_000);
           break;
 
         case "state": {
@@ -1912,6 +1955,7 @@
             stopSpotifyPolling();
             externalSpotifyIsPlaying = false;
             face.setMusicPlaying(false);
+            reloadIfOutdated();
             clearSleepCountdownTimers();
             clearIdleGifTimer();
             stopFollowUpTracking();
@@ -1935,6 +1979,7 @@
               setTimeout(syncExternalSpotifyPlayback, 1200);
             }
             setTimeout(() => startPassiveWakeWord(), 200);
+            reloadIfOutdated();
           } else if (msg.state === "listening") {
             stopSpotifyPolling();
             cancelSleepBlackout();
