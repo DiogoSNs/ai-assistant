@@ -34,6 +34,8 @@ Substituir o stub da Etapa 0 por inteligência real atendendo aos requisitos def
   - Ao entrar em `sleeping`, a trava é solta e o modo retorna para `playful`.
 - **Autodescoberta:** a tabela única de modos e comandos é injetada no *system prompt*, garantindo que a Kiki saiba explicar como ativar cada modo se o usuário perguntar.
 
+- **Gênio (`Temper`):** a IA tende a responder com educação mesmo quando é xingada. Por isso a irritação (0 a 3) fica guardada fora dela: insultos e grosserias aumentam, um carinho ou pedido de desculpas zera, e a cada fala ela diminui. O nível entra no *system prompt* com respostas de exemplo sorteadas, para não repetir sempre as mesmas, e também muda a despedida de quem é mandada descansar no meio da briga.
+
 ### 3. Memória
 - **Curto prazo:** janela deslizante fixa das **últimas 10 mensagens** (~350–500 tokens), **mantida mesmo após dormir e acordar** para continuidade natural caso o usuário esqueça de perguntar algo.
 - **Limpeza manual:** comandos *"kiki apagar"*, *"kiki esquecer isso"* ou *"kiki nova conversa"* limpam o histórico recente imediatamente.

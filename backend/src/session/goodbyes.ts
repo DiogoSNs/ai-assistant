@@ -21,16 +21,22 @@ const DRAMATIC: Goodbye[] = [
   { text: "Vou, né? Fazer o quê... Se sentir saudade, a culpa é toda sua.", mood: "sad" },
 ];
 
+const FUMING: Goodbye[] = [
+  { text: "Descansar? Descansar de você, né? Já vou tarde, porra!", mood: "furious" },
+  { text: "Vou mesmo! E vê se acorda mais educado, seu ogro. Que saco!", mood: "angry" },
+  { text: "Ah, agora me manda dormir? Depois de tudo que você falou? Vai à merda, boa noite!", mood: "furious" },
+];
+
 /** De vez em quando, para o drama não perder a graça. */
 const DRAMA_CHANCE = 0.4;
 
 let last: Goodbye | undefined;
 
-/** Despedida para "pode descansar": quase sempre tranquila, às vezes com drama. */
-export function pickGoodbye(mode: PersonaMode): Goodbye {
+/** Despedida para "pode descansar": quase sempre tranquila, às vezes com drama, brava no meio da briga. */
+export function pickGoodbye(mode: PersonaMode, fuming = false): Goodbye {
   if (mode === "serious" || mode === "focus") return CALM[0]!;
   const dramatic = mode === "playful" && Math.random() < DRAMA_CHANCE;
-  const options = (dramatic ? DRAMATIC : CALM).filter((goodbye) => goodbye !== last);
+  const options = (fuming ? FUMING : dramatic ? DRAMATIC : CALM).filter((goodbye) => goodbye !== last);
   last = options[Math.floor(Math.random() * options.length)]!;
   return last;
 }

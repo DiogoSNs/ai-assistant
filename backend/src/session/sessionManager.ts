@@ -411,7 +411,7 @@ export class AssistantSession {
     // Comando explícito de descanso encerra a conversa e vai para 'sleeping'
     if (isSleepCommand(text)) {
       const currentMode = this.brain.currentMode;
-      const { text: goodbye, mood } = pickGoodbye(currentMode);
+      const { text: goodbye, mood } = pickGoodbye(currentMode, this.brain.isFuming);
 
       this.transition("speaking", mood, undefined, false, "sleep_ack");
       this.emit({

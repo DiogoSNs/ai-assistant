@@ -1,3 +1,4 @@
+import { Temper } from "./temper.js";
 import type {
   AiProviderPreference,
   AssistantActivity,
@@ -106,6 +107,7 @@ export class BrainService {
   private readonly memory: ConversationMemory;
   private readonly tools?: ToolRegistry;
   private readonly timeZone: string;
+  private readonly temper = new Temper();
 
   constructor(options: BrainServiceOptions) {
     this.router = options.router;
@@ -124,6 +126,12 @@ export class BrainService {
     this.currentMode = DEFAULT_PERSONA_MODE;
     this.modeLocked = false;
     this.lastMood = "neutral";
+    this.temper.calmDown();
+  }
+
+  /** Está no meio de uma briga com o usuário. */
+  public get isFuming(): boolean {
+    return this.temper.isFuming;
   }
 
   /** Quantidade atual de mensagens guardadas na memória recente. */
@@ -166,6 +174,8 @@ export class BrainService {
       this.modeLocked = explicitLock !== DEFAULT_PERSONA_MODE;
     }
 
+    this.temper.hear(userText);
+
     // 3. Monta o histórico completo (System Prompt + 10 últimas mensagens + fala atual)
     const pendingDesc = runtime.confirmation?.getPendingDescription();
     const pendingSafetyNotice = pendingDesc
@@ -179,7 +189,9 @@ export class BrainService {
         modeLocked: this.modeLocked,
         lastMood: this.lastMood,
         timeZone: this.timeZone,
-      }) + pendingSafetyNotice;
+      }) +
+      this.temper.describe(this.currentMode, this.modeLocked) +
+      pendingSafetyNotice;
 
     const messages: ChatMessage[] = [
       { role: "system", content: systemPrompt },
@@ -225,11 +237,12 @@ export class BrainService {
         // Registra apenas o turno final na memória deslizante (mantém no máximo 10 mensagens)
         this.memory.add("user", userText);
         this.memory.add("assistant", reply.text);
-        this.lastMood = reply.mood;
+        const mood = this.temper.matchMood(reply.mood);
+        this.lastMood = mood;
 
         return {
           text: reply.text,
-          mood: reply.mood,
+          mood,
           mode: this.currentMode,
           modeLocked: this.modeLocked,
           activity: lastActivity,
