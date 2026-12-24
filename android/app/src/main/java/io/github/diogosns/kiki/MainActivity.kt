@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Base64
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -56,6 +57,15 @@ class MainActivity : Activity() {
     private var loadFailed = false
     private var visible = false
     private var screenTimeout = SYSTEM_TIMEOUT
+    private var talking = false
+    private var keepScreenOn = false
+
+    /** A Kiki apareceu por cima do que você fazia no celular: ao terminar, ela se recolhe. */
+    private var cameUninvited = false
+    private val leave = Runnable {
+        if (cameUninvited && !talking) moveTaskToBack(true)
+        cameUninvited = false
+    }
 
     /** O que espera a tela acender para ser feito. */
     private val whenVisible = mutableListOf<Runnable>()
@@ -102,12 +112,14 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        isOnScreen = true
         webView.onResume()
         if (loadFailed) loadKiki()
     }
 
     override fun onStop() {
         visible = false
+        isOnScreen = false
         light.stopListening()
         webView.onPause()
         root.removeCallbacks(retry)
@@ -120,6 +132,11 @@ class MainActivity : Activity() {
         super.onResume()
         if (wokeScreen) setScreenTimeout(WOKEN_SCREEN_MS)
         wokeScreen = false
+        if (cameOverOtherApp) {
+            cameUninvited = true
+            leaveSoon()
+        }
+        cameOverOtherApp = false
         whenVisible.toList().also { whenVisible.clear() }.forEach(Runnable::run)
         setUpWakeWord()
     }
@@ -127,6 +144,7 @@ class MainActivity : Activity() {
     /** Tocaram na tela: ela volta a apagar no tempo escolhido no celular. */
     override fun onUserInteraction() {
         super.onUserInteraction()
+        cameUninvited = false
         setScreenTimeout(SYSTEM_TIMEOUT)
     }
 
@@ -134,6 +152,7 @@ class MainActivity : Activity() {
         WakeWordService.onInterrupt = null
         WakeWordService.follow("standby")
         root.removeCallbacks(retry)
+        root.removeCallbacks(leave)
         light.close()
         root.removeView(webView)
         webView.destroy()
@@ -352,6 +371,17 @@ class MainActivity : Activity() {
     // Luz do quarto: a nuvem pede à página, e a página pede ao app
     // ---------------------------------------------------------------------
 
+    private fun updateKeepScreenOn() {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (talking || keepScreenOn) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
+    /** Conta de novo o tempo para se recolher; durante a conversa não conta. */
+    private fun leaveSoon() {
+        root.removeCallbacks(leave)
+        if (cameUninvited && !talking) root.postDelayed(leave, LEAVE_MS)
+    }
+
     private inner class PageBridge {
 
         @JavascriptInterface
@@ -361,10 +391,28 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun setWakeMode(state: String) = runOnUiThread {
             WakeWordService.follow(state)
-            val talking = state == "listening" || state == "thinking" || state == "speaking"
-            if (talking) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            talking = state == "listening" || state == "thinking" || state == "speaking"
+            updateKeepScreenOn()
+            leaveSoon()
         }
+
+        /** Opção "Tela sempre ligada" do painel. */
+        @JavascriptInterface
+        fun setKeepScreenOn(on: Boolean) = runOnUiThread {
+            keepScreenOn = on
+            updateKeepScreenOn()
+        }
+
+        /** Um lembrete tocou: aparece mesmo com a tela apagada. */
+        @JavascriptInterface
+        fun showScreen() = runOnUiThread {
+            if (!visible && Settings.canDrawOverlays(this@MainActivity)) open(this@MainActivity)
+        }
+
+        /** "Kiki, acende a luz" dito de uma vez: o pedido já gravado, em WAV base64, ou vazio. */
+        @JavascriptInterface
+        fun takeCommand(): String =
+            WakeWordService.takeCommand()?.let { Base64.encodeToString(it, Base64.NO_WRAP) }.orEmpty()
 
         /** A fala dela, para as próprias palavras não a interromperem. */
         @JavascriptInterface
@@ -373,7 +421,7 @@ class MainActivity : Activity() {
         /** Botão "Fechar a Kiki" do painel: encerra tudo, inclusive a escuta. */
         @JavascriptInterface
         fun quit() = runOnUiThread {
-            WakeWordService.stop()
+            WakeWordService.stop(this@MainActivity)
             finishAndRemoveTask()
         }
 
@@ -386,6 +434,7 @@ class MainActivity : Activity() {
 
     private fun controlLight(requestId: String, on: Boolean) {
         if (light.hasPermission()) {
+            root.removeCallbacks(leave) // recolhida, ela não ouviria a lâmpada confirmar
             light.set(on) { error -> sendLightResult(requestId, error) }
         } else {
             requestPermissions(BedroomLight.PERMISSIONS, LIGHT_REQUEST_CODE)
@@ -411,6 +460,7 @@ class MainActivity : Activity() {
     /** `error` vazio significa que a lâmpada confirmou. */
     private fun sendLightResult(requestId: String, error: String) {
         if (isDestroyed) return
+        leaveSoon()
         val args = "${JSONObject.quote(requestId)}, ${JSONObject.quote(error)}"
         webView.evaluateJavascript("window.kikiLightResult?.($args)", null)
     }
@@ -442,9 +492,14 @@ class MainActivity : Activity() {
         /** A última abertura encontrou a tela apagada. */
         private var wokeScreen = false
 
+        /** A última abertura foi por cima de outro app, com a tela acesa. */
+        private var cameOverOtherApp = false
+        private var isOnScreen = false
+
         /** Abre a Kiki por cima de tudo, acendendo a tela se preciso. */
         fun open(context: Context) {
             wokeScreen = !context.getSystemService(PowerManager::class.java).isInteractive
+            cameOverOtherApp = !wokeScreen && !isOnScreen
             context.startActivity(
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
@@ -453,6 +508,7 @@ class MainActivity : Activity() {
         private const val TAG = "Kiki"
         private const val SYSTEM_TIMEOUT = -1L
         private const val WOKEN_SCREEN_MS = 20_000L
+        private const val LEAVE_MS = 8_000L
 
         private const val MIC_REQUEST_CODE = 1
         private const val LIGHT_REQUEST_CODE = 2

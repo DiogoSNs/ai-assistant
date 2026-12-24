@@ -63,6 +63,7 @@ class WakeWordService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            stop(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -159,6 +160,7 @@ class WakeWordService : Service() {
                     if (read <= 0) return false
                     if (!detector.hears(chunk, read)) continue
                     lock.withLock { if (wanted == listening) wanted = null }
+                    command = (detector as? CallDetector)?.command?.let(::toWav)
                     main.post { heard(listening) }
                     return true
                 }
@@ -225,10 +227,19 @@ class WakeWordService : Service() {
 
         val isRunning get() = instance != null
 
+        @Volatile
         private var calledAt: Long? = null
 
         /** Chamaram a Kiki agora há pouco e a página ainda não atendeu. */
         val hasCall get() = calledAt?.let { SystemClock.elapsedRealtime() - it < CALL_VALID_MS } ?: false
+
+        /** O pedido dito junto com o chamado, em WAV. */
+        @Volatile
+        private var command: ByteArray? = null
+
+        /** Entrega o pedido uma vez só. */
+        @Synchronized
+        fun takeCommand(): ByteArray? = command.also { command = null }.takeIf { hasCall }
 
         fun answerCall() {
             calledAt = null
@@ -242,14 +253,24 @@ class WakeWordService : Service() {
             val allowed = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
             if (allowed && !isRunning) {
+                setClosed(context, false)
                 context.startForegroundService(Intent(context, WakeWordService::class.java))
             }
         }
 
         /** Para de escutar de vez; só volta quando o app for aberto. */
-        fun stop() {
+        fun stop(context: Context) {
+            setClosed(context, true)
             instance?.stopSelf()
         }
+
+        /** Fechada de propósito: não volta sozinha quando o celular reinicia. */
+        fun isClosed(context: Context) = state(context).getBoolean("closed", false)
+
+        private fun setClosed(context: Context, closed: Boolean) =
+            state(context).edit().putBoolean("closed", closed).apply()
+
+        private fun state(context: Context) = context.getSharedPreferences("wake", Context.MODE_PRIVATE)
 
         fun follow(state: String) {
             instance?.follow(state)

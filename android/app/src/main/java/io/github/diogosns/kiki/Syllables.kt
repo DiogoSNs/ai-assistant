@@ -13,14 +13,26 @@ const val LEVELS_PER_SECOND = 100
  * que "Kiki" tem dois picos.
  */
 fun countSyllables(levels: List<Double>): Syllables {
-    if (levels.isEmpty()) return Syllables(0, 0)
+    val peaks = findSyllables(levels)
+    var together = if (peaks.isEmpty()) 0 else 1
+    var run = 1
+    for ((previous, next) in peaks.zipWithNext()) {
+        run = if (next - previous in NEXT_SYLLABLE) run + 1 else 1
+        together = maxOf(together, run)
+    }
+    return Syllables(peaks.size, together)
+}
+
+/** A posição do pico de cada sílaba, em medidas de 10 ms. */
+fun findSyllables(levels: List<Double>): List<Int> {
+    if (levels.isEmpty()) return emptyList()
     val background = levels.sorted()[levels.size / 5]
     val smooth = List(levels.size) { i ->
         val around = levels.subList(maxOf(i - 1, 0), minOf(i + 2, levels.size))
         maxOf(around.average() - background, 0.0)
     }
     val weakest = smooth.max() * WEAKEST_PEAK
-    if (weakest == 0.0) return Syllables(0, 0)
+    if (weakest == 0.0) return emptyList()
 
     val peaks = mutableListOf<Int>()
     var rising = true
@@ -46,14 +58,7 @@ fun countSyllables(levels: List<Double>): Syllables {
         }
     }
     if (rising && top >= weakest) peaks += topAt
-
-    var together = if (peaks.isEmpty()) 0 else 1
-    var run = 1
-    for ((previous, next) in peaks.zipWithNext()) {
-        run = if (next - previous in NEXT_SYLLABLE) run + 1 else 1
-        together = maxOf(together, run)
-    }
-    return Syllables(peaks.size, together)
+    return peaks
 }
 
 /** Um pico precisa ter pelo menos esta parte do volume do pico mais alto. */
