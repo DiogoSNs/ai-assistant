@@ -28,6 +28,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -262,6 +263,19 @@ class MainActivity : Activity() {
             request: WebResourceRequest,
             error: WebResourceError,
         ) {
+            handleFailure(request)
+        }
+
+        /** O servidor respondeu com defeito, por exemplo no meio de uma publicação. */
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            errorResponse: WebResourceResponse,
+        ) {
+            if (errorResponse.statusCode >= 500) handleFailure(request)
+        }
+
+        private fun handleFailure(request: WebResourceRequest) {
             // Sem os scripts a página abre pela metade, com o rosto parado: conta como falha também
             val isKikiScript = isKiki(request.url) && request.url.path.orEmpty().endsWith(".js")
             if (!request.isForMainFrame && !isKikiScript) return
