@@ -638,6 +638,14 @@ export default {
         const assetResponse = await env.ASSETS.fetch(assetRequest);
         const headers = new Headers(assetResponse.headers);
         headers.set("Cache-Control", "no-cache");
+        // Quem usa a Kiki sempre não precisa digitar o PIN de novo a cada 90 dias
+        if (path === "/" && expectedPin && !request.headers.has("x-kiki-pin")) {
+          const isHttps = url.protocol === "https:";
+          headers.set(
+            "Set-Cookie",
+            await buildSessionSetCookieHeader(expectedPin, sessionSecret, isHttps),
+          );
+        }
         return new Response(assetResponse.body, {
           status: assetResponse.status,
           statusText: assetResponse.statusText,
