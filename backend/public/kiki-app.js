@@ -1311,6 +1311,8 @@
 
   function startPassiveWakeWord() {
     if (wakeEngine) {
+      // Chamada com atraso: se a conversa já recomeçou, o microfone é da página
+      if (currentState !== "standby" && currentState !== "sleeping") return;
       wakeEngine.setWakeMode("standby");
       lblPassive.textContent = 'offline ("Kiki")';
       return;
@@ -1401,6 +1403,7 @@
 
   function startSpeakingInterruptListener() {
     if (wakeEngine) {
+      if (currentState !== "speaking") return;
       wakeEngine.setWakeMode("speaking");
       return;
     }
@@ -1656,7 +1659,10 @@
           btnSpotifyLink.classList.remove("active");
           btnSpotifyLink.classList.add("connected");
         }
-        if (!spotifySdkLoaded) {
+        if (androidApp) {
+          // O app não tem o DRM que o player do Spotify exige: a música sai nos outros aparelhos
+          lblSpotifyMini.textContent = "Conectado • toca nos seus aparelhos";
+        } else if (!spotifySdkLoaded) {
           spotifySdkLoaded = true;
           window.onSpotifyWebPlaybackSDKReady = setupSpotifyPlayerInstance;
           const s = document.createElement("script");
@@ -2175,6 +2181,7 @@
         if (currentState !== "standby" && currentState !== "sleeping") return;
         // O celular não avisa quando a conexão morreu parada: sem resposta, abre outra
         clearTimeout(wsReconnectTimer);
+        if (Date.now() >= wakePendingUntil) return;
         ws?.close();
         connectWs();
       }, 2500);
