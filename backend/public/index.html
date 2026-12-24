@@ -265,7 +265,10 @@
       top: 0;
       left: 0;
       bottom: 0;
-      width: min(360px, 92vw);
+      /* Desvia do recorte da câmera do celular (fica em cima em pé, e do lado deitado) */
+      box-sizing: border-box;
+      padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+      width: calc(min(360px, 92vw) + env(safe-area-inset-left));
       background: var(--drawer-bg);
       border-right: 1px solid var(--border);
       backdrop-filter: blur(24px);
