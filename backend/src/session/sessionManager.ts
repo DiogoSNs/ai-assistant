@@ -21,6 +21,7 @@ import {
   type STTProvider,
   type TTSProvider,
 } from "../voice/types.js";
+import { pickGoodbye } from "./goodbyes.js";
 
 /** Configurações de temporização da sessão de conversa. */
 export interface SessionConfig {
@@ -409,15 +410,14 @@ export class AssistantSession {
 
     // Comando explícito de descanso encerra a conversa e vai para 'sleeping'
     if (isSleepCommand(text)) {
-      const goodbye =
-        "Tudo bem, Didi, vou descansar. É só me chamar quando precisar!";
       const currentMode = this.brain.currentMode;
+      const { text: goodbye, mood } = pickGoodbye(currentMode);
 
-      this.transition("speaking", "tired", undefined, false, "sleep_ack");
+      this.transition("speaking", mood, undefined, false, "sleep_ack");
       this.emit({
         type: "assistant_text",
         text: goodbye,
-        mood: "tired",
+        mood,
         mode: currentMode,
         modeLocked: this.brain.modeLocked,
       });
