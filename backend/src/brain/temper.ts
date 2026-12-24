@@ -104,7 +104,7 @@ SEU HUMOR AGORA: ele pediu desculpa ou foi carinhoso depois de te irritar. Você
         ? `FURIOSA. Perdeu a paciência de vez: exploda, xingue com vontade (dois ou mais palavrões) e devolva o insulto com uma zoeira certeira. mood: "furious".`
         : this.anger === 2
           ? `PUTA DA VIDA. Ele acabou de te ofender: revide na mesma moeda, com pelo menos um palavrão de verdade e um deboche criativo. mood: "furious" ou "angry".`
-          : `DE CARA FECHADA. Ainda irritada: resposta curta, seca, irônica, resmungando. mood: "angry".`;
+          : `DE CARA FECHADA. Ainda irritada: resposta curta, seca, irônica, resmungando. mood: "eyeroll" ou "angry".`;
     return `
 
 SEU HUMOR AGORA (manda mais que qualquer regra de simpatia acima): você está ${feeling}

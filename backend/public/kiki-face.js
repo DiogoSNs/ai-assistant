@@ -35,7 +35,7 @@
   const SLEEP_FRAME_MS = 50;
   /** Expressões de olho desenhado à mão, em que uma piscada causaria falha visual. */
   const NO_BLINK_EXPRESSIONS = new Set([
-    "sleeping", "happy", "laughing", "kissy", "dizzy", "yawn", "winking", "crying", "embarrassed", "confused", "surprised",
+    "sleeping", "happy", "laughing", "kissy", "dizzy", "yawn", "winking", "crying", "embarrassed", "confused", "surprised", "eyeroll",
   ]);
 
   class Spring {
@@ -82,6 +82,7 @@
     "yawn",
     "sleeping",
     "dizzy",
+    "eyeroll",
     "dancing",
   ];
 
@@ -110,6 +111,8 @@
       this.idleGazeX = 0;
       this.idleGazeY = 0;
       this.yawnStartedAt = 0;
+      this.eyerollStartedAt = 0;
+      this._lastExpr = null;
 
       // Molas independentes para fluidez elástica contínua
       this.s = {
@@ -484,6 +487,12 @@
           s.mouthAlpha.target = 0.95;
           s.mouthWidth.target = 0.54;
           break;
+        case "eyeroll":
+          // Opção 3B escolhida pelo Didi: Giro 180° sob a pálpebra fixa (sem pupila)
+          s.mouthAlpha.target = 0.95;
+          s.mouthCurve.target = 0;
+          s.mouthWidth.target = 0.58;
+          break;
         case "dancing":
           // Onda sonora estilo Arctic Monkeys (AM)
           s.mouthAlpha.target = 0;
@@ -495,7 +504,8 @@
         s.mouthAlpha.target = 1;
         s.mouthOpen.target = this.voiceLevel;
         s.mouthWidth.target = 0.96 - this.voiceLevel * 0.18;
-        if (s.mouthCurve.target === 0) s.mouthCurve.target = 0.65;
+        // Revirando os olhos ela não sorri: a boca continua reta
+        if (s.mouthCurve.target === 0 && expr !== "eyeroll") s.mouthCurve.target = 0.65;
       }
     }
 
@@ -921,12 +931,57 @@
       ctx.restore();
     }
 
+    /** Opção 3B escolhida pelo Didi: revirada de olhos 180° (esq -> topo -> dir) sob pálpebra fixa, sem pupila. */
+    _drawEyeRoll3B(cx, cy, baseW, baseH, spacing, unit, now) {
+      const ctx = this.ctx;
+      const smoothstep = (a, b, x) => {
+        const v = Math.max(0, Math.min(1, (x - a) / (b - a)));
+        return v * v * (3 - 2 * v);
+      };
+      const cycleMs = 3400;
+      const p = ((now - this.eyerollStartedAt) % cycleMs) / cycleMs;
+      const enter = smoothstep(0.06, 0.18, p);
+      const exit = 1 - smoothstep(0.76, 0.94, p);
+      const active = enter * exit;
+      const sweep = smoothstep(0.10, 0.74, p);
+      const theta = Math.PI + sweep * Math.PI;
+      const arcX = Math.cos(theta);
+      const arcY = Math.sin(theta);
+
+      const gx = arcX * unit * 0.27 * active;
+      const gy = (arcY * unit * 0.39 - unit * 0.07) * active;
+      const ceilingY = cy - baseH * 0.52 + active * unit * 0.16;
+
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, ceilingY, this.width, this.height);
+        ctx.clip();
+        this._drawMochiEye(
+          cx + side * spacing + gx,
+          cy + gy,
+          baseW,
+          baseH,
+          0,
+          0,
+          arcX * -0.8 * active,
+          arcY * 0.35 * active,
+        );
+        ctx.restore();
+      }
+    }
+
     _render(now, k = 1) {
       const t = now / 1000;
       const w = this.width;
       const h = this.height;
       const unit = Math.max(54, Math.min(w, h) * 0.31);
       const expr = this._resolveEffectiveExpression(now);
+
+      if (expr === "eyeroll" && this._lastExpr !== "eyeroll") {
+        this.eyerollStartedAt = now;
+      }
+      this._lastExpr = expr;
 
       this._applyTargets(expr);
 
@@ -1064,6 +1119,9 @@
         // Espirais grossas estilo Mochi "dizzy"
         this._drawSpiral(leftPos.ex, leftPos.ey - unit * 0.02, unit * 0.38, t * 7.0, Math.max(4.5, unit * 0.068));
         this._drawSpiral(rightPos.ex, rightPos.ey - unit * 0.02, unit * 0.38, -t * 7.0, Math.max(4.5, unit * 0.068));
+      } else if (expr === "eyeroll") {
+        // Opção 3B escolhida pelo Didi: olhos brancos normais girando 180° sob a pálpebra fixa
+        this._drawEyeRoll3B(cx, cy, baseW, baseH, spacing, unit, now);
       } else if (expr === "crying") {
         // Opção 5 escolhida pelo Didi: Olho Marejado (olhos squircle tristes + poça azul + gotinha!)
         this._drawMochiEye(leftPos.ex, leftPos.ey, leftPos.w, leftPos.h, topLidL, topTiltL, gazeX, gazeY, { blinkVal });

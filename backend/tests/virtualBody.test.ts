@@ -10,7 +10,7 @@ import { FileMochiGifStore } from "../src/integrations/mochiGifs.js";
 import { AssistantMoodSchema } from "../src/protocol/messages.js";
 
 describe("Etapa 5 — Corpo Virtual, Escalas Emocionais e Catálogo Mochi GIFs", () => {
-  it("valida todos os 19 humores expandidos no protocolo e injeta escalas emocionais no prompt", () => {
+  it("valida os humores expandidos no protocolo e injeta escalas emocionais no prompt", () => {
     const newMoods = [
       "laughing",
       "loving",
@@ -23,6 +23,7 @@ describe("Etapa 5 — Corpo Virtual, Escalas Emocionais e Catálogo Mochi GIFs",
       "crying",
       "angry",
       "furious",
+      "eyeroll",
     ];
     for (const mood of newMoods) {
       expect(AssistantMoodSchema.safeParse(mood).success).toBe(true);
@@ -36,6 +37,8 @@ describe("Etapa 5 — Corpo Virtual, Escalas Emocionais e Catálogo Mochi GIFs",
     expect(prompt).toContain("ESCALAS EMOCIONAIS");
     expect(prompt).toContain('"loving"');
     expect(prompt).toContain('"furious"');
+    // O que o protocolo aceita precisa estar na lista que a IA recebe
+    expect(prompt).toContain(AssistantMoodSchema.options.join("|"));
   });
 
   it("organiza GIFs locais em escalas emocionais e bloqueia path traversal", () => {

@@ -66,6 +66,7 @@ export const AssistantMoodSchema = z.enum([
   "crying",
   "angry",
   "furious",
+  "eyeroll",
   "tired",
 ]);
 export type AssistantMood = z.infer<typeof AssistantMoodSchema>;

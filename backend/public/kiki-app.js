@@ -109,6 +109,7 @@
     yawn: "Bocejo",
     sleeping: "Dormindo",
     dizzy: "Tonta",
+    eyeroll: "Revirando olhos",
     dancing: "Música",
   };
 
@@ -551,7 +552,7 @@
       ["happy", "laughing", "loving", "kissy"],
       ["confused", "angry", "furious", "embarrassed"],
       ["surprised", "shocked", "silly", "cool"],
-      ["winking", "yawn", "dancing"],
+      ["winking", "eyeroll", "yawn", "dancing"],
     ];
     const vScale = vectorScales[currentScaleIdx % vectorScales.length];
     const expr = vScale[currentStepIdx % vScale.length];
