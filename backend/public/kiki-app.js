@@ -202,12 +202,14 @@
   let currentScaleIdx = 0;
   let currentStepIdx = 0;
   let lastScaleTapAt = 0;
+  const MOCHI_FALLBACK_MS = 4600; // se não der para ler a duração do GIF
+  const MOCHI_LAST_FRAME_MS = 300; // respiro no último quadro antes de voltar ao rosto
   let mochiHideTimer = null;
   let mochiIdleTimer = null;
   let mochiVisible = false;
   let mochiShowId = 0;
   let mochiObjectUrl = null;
-  const mochiBlobs = new Map(); // GIFs já baixados nesta sessão (uns 2 MB no total)
+  const mochiBlobs = new Map(); // GIFs já baixados nesta sessão e sua duração (uns 2 MB no total)
 
   // Contagem regressiva de sono (-10s tired -> -5s yawn -> 0s sleeping -> +30s tela preta OLED)
   const SLEEP_BLACKOUT_DELAY_MS = 30_000;
@@ -343,45 +345,78 @@
     } catch {}
   }
 
-  async function loadMochiBlob(filename) {
+  /** Tempo de uma volta completa do GIF, somando a duração de cada quadro (0 se não der para ler). */
+  function readGifDurationMs(bytes) {
+    const colorTableSize = (flags) => (flags & 0x80 ? 3 * (2 << (flags & 7)) : 0);
+    let pos = 13 + colorTableSize(bytes[10]);
+    let total = 0;
+    while (pos < bytes.length) {
+      if (bytes[pos] === 0x21) {
+        if (bytes[pos + 1] === 0xf9) {
+          const delay = (bytes[pos + 4] | (bytes[pos + 5] << 8)) * 10;
+          total += delay <= 10 ? 100 : delay; // os navegadores trocam atrasos de até 10 ms por 100 ms
+        }
+        pos += 2;
+      } else if (bytes[pos] === 0x2c) {
+        pos += 11 + colorTableSize(bytes[pos + 9]);
+      } else {
+        break;
+      }
+      while (bytes[pos]) pos += bytes[pos] + 1; // pula os blocos de dados
+      pos += 1;
+    }
+    return total;
+  }
+
+  async function loadMochiGif(filename) {
     const cached = mochiBlobs.get(filename);
     if (cached) return cached;
     const res = await fetch(`/api/mochi-gifs/${encodeURIComponent(filename)}`);
     if (!res.ok) throw new Error(`GIF ${filename}: HTTP ${res.status}`);
     const blob = await res.blob();
-    mochiBlobs.set(filename, blob);
-    return blob;
+    const durationMs = readGifDurationMs(new Uint8Array(await blob.arrayBuffer()));
+    const gif = { blob, durationMs: durationMs || MOCHI_FALLBACK_MS };
+    mochiBlobs.set(filename, gif);
+    return gif;
   }
 
-  async function showMochiGif(filename, durationMs = 4600, infoLabel = "") {
-    if (!filename) return;
+  /** Mostra o GIF até o fim e devolve quanto tempo ele dura (0 se não chegou a aparecer). */
+  async function showMochiGif(filename, infoLabel = "", keepOpen = false) {
+    if (!filename) return 0;
     clearTimeout(mochiHideTimer);
+    mochiHideTimer = null;
     mochiVisible = true;
     mochiShowId += 1;
     const showId = mochiShowId;
+    let durationMs = 0;
     try {
-      const blob = await loadMochiBlob(filename);
-      if (showId !== mochiShowId) return;
+      const gif = await loadMochiGif(filename);
+      if (showId !== mochiShowId) return 0;
+      durationMs = gif.durationMs;
       // Um endereço novo a cada exibição recomeça a animação do primeiro quadro, sem baixar de novo
       const previousUrl = mochiObjectUrl;
-      mochiObjectUrl = URL.createObjectURL(blob);
+      mochiObjectUrl = URL.createObjectURL(gif.blob);
       mochiImg.src = mochiObjectUrl;
       if (previousUrl) URL.revokeObjectURL(previousUrl);
       await mochiImg.decode();
     } catch {
       if (showId === mochiShowId) hideMochiGif();
-      return;
+      return 0;
     }
-    if (showId !== mochiShowId) return;
+    if (showId !== mochiShowId) return 0;
     mochiOverlay.classList.add("visible");
     if (infoLabel) {
       lblScaleInfo.textContent = infoLabel;
     }
-    if (durationMs > 0) {
-      mochiHideTimer = setTimeout(() => {
-        hideMochiGif();
-      }, durationMs);
+    if (!keepOpen) {
+      mochiHideTimer = setTimeout(hideMochiGif, durationMs + MOCHI_LAST_FRAME_MS);
     }
+    return durationMs;
+  }
+
+  /** Um GIF com hora para acabar está na tela: o sono espera ele terminar. */
+  function isMochiGifPlaying() {
+    return mochiHideTimer !== null;
   }
 
   function hideMochiGif() {
@@ -417,7 +452,7 @@
       const pool = mochiCatalog.idlePool || [];
       if (pool.length > 0) {
         const pick = pool[Math.floor(Math.random() * pool.length)];
-        showMochiGif(pick, 4200, `Ociosa em standby: ${pick.replace(".gif", "")}`);
+        showMochiGif(pick, `Ociosa em standby: ${pick.replace(".gif", "")}`);
       }
       scheduleIdleRandomGif();
     }, delay);
@@ -447,9 +482,11 @@
 
       showMochiGif(
         file,
-        visualMode === "mochi" ? 0 : 4800,
         `Escala "${scale.label}" (${stepNum}/${totalInScale}): ${file.replace(".gif", "")}`,
-      );
+        visualMode === "mochi",
+      ).then((durationMs) => {
+        lastScaleTapAt += durationMs; // os 9s para trocar de escala contam a partir do fim do GIF
+      });
 
       currentStepIdx += 1;
       if (currentStepIdx >= scale.files.length) {
@@ -523,7 +560,7 @@
     if (currentState !== "standby" || standbyTimeoutMs < 15_000) return;
 
     sleepWarnTiredTimer = setTimeout(() => {
-      if (currentState === "standby") {
+      if (currentState === "standby" && !isMochiGifPlaying()) {
         hideMochiGif();
         face.setTemporaryExpression("tired", 5_200);
       }
@@ -531,14 +568,16 @@
 
     sleepWarnYawnTimer = setTimeout(() => {
       if (currentState === "standby") {
-        hideMochiGif();
-        face.setTemporaryExpression("yawn", 5_200);
+        if (!isMochiGifPlaying()) {
+          hideMochiGif();
+          face.setTemporaryExpression("yawn", 5_200);
+        }
         // No PC Desktop, após o bocejo ela fecha os olhinhos (cochilo visual),
         // mas permanece 100% em standby ouvindo "Kiki" sem exigir toque para acordar!
         if (desktopApi) {
           desktopNapTimer = setTimeout(() => {
             if (currentState === "standby") {
-              hideMochiGif();
+              if (!isMochiGifPlaying()) hideMochiGif();
               face.setState("sleeping", "tired");
             }
           }, 5_000);
@@ -1786,7 +1825,8 @@
             stopAudioPlayback();
             stopPassiveWakeWord();
             releaseMediaStreamOnly();
-            hideMochiGif();
+            // Dormiu sozinha: deixa o GIF que está passando terminar
+            if (msg.reason !== "idle_timeout" || !isMochiGifPlaying()) hideMochiGif();
             releaseWakeLock();
             startSleepBlackoutTimer();
           } else if (msg.state === "standby") {
