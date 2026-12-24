@@ -147,7 +147,7 @@ describe("Ferramentas Spotify Premium (Bloco 3C)", () => {
           },
         });
       }
-      if (url.includes("/me/tracks?ids=trk-1") && init?.method === "PUT") {
+      if (url.includes("/me/library?uris=spotify%3Atrack%3Atrk-1") && init?.method === "PUT") {
         return jsonRes(null, 204);
       }
       if (url.endsWith("/me/player") && init?.method === "PUT") {
@@ -216,7 +216,7 @@ describe("Ferramentas Spotify Premium (Bloco 3C)", () => {
           },
         });
       }
-      if (url.includes("/playlists/pl-treino/tracks") && init?.method === "POST") {
+      if (url.includes("/playlists/pl-treino/items") && init?.method === "POST") {
         return jsonRes({ snapshot_id: "snap-1" }, 201);
       }
       return jsonRes({}, 404);
@@ -508,7 +508,7 @@ describe("Ferramentas Spotify Premium (Bloco 3C)", () => {
           ],
         });
       }
-      if (url.includes("/playlists/pl-didi-own/tracks") && init?.method === "POST") {
+      if (url.includes("/playlists/pl-didi-own/items") && init?.method === "POST") {
         return jsonRes({ snapshot_id: "snap-2" }, 201);
       }
       if (url.includes("/me/player/volume")) {

@@ -617,7 +617,7 @@ export function createSpotifyTools(
             throw new Error("Não encontrei a faixa atual para curtir.");
           }
           const saveRes = await fetchImpl(
-            `${SPOTIFY_API_BASE}/me/tracks?ids=${encodeURIComponent(cur.item.id)}`,
+            `${SPOTIFY_API_BASE}/me/library?uris=${encodeURIComponent(`spotify:track:${cur.item.id}`)}`,
             { method: "PUT", headers, signal: ctx.signal },
           );
           await assertSpotifyOk(saveRes, "like_current");
@@ -885,7 +885,7 @@ export function createSpotifyTools(
       }
 
       const addRes = await fetchImpl(
-        `${SPOTIFY_API_BASE}/playlists/${encodeURIComponent(target.id)}/tracks`,
+        `${SPOTIFY_API_BASE}/playlists/${encodeURIComponent(target.id)}/items`,
         {
           method: "POST",
           headers: { ...headers, "Content-Type": "application/json" },
