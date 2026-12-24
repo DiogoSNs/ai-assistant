@@ -85,6 +85,24 @@ npm run shortcut     # cria o atalho
 
 ---
 
+## App Android (`android/`)
+
+App em Kotlin que abre a Kiki da nuvem em tela cheia, com microfone, som e aviso de falta de internet. Nesta versão a conversa começa pelo botão de microfone; a palavra "Kiki" ainda não é ouvida no celular. Funciona do Android 13 em diante.
+
+- **Pré-requisitos:** Java 21, ferramentas do Android (SDK) e a **Depuração USB** ligada no celular.
+- Crie `android/local.properties` com o caminho do SDK, por exemplo `sdk.dir=C\:/Users/voce/AppData/Local/Android/Sdk`.
+
+```bash
+cd android
+./gradlew installRelease                                    # monta e instala pelo cabo
+./gradlew installDebug -PkikiUrl=http://localhost:3001      # testa com o servidor do PC
+adb reverse tcp:3001 tcp:3001                               # deixa o celular enxergar o PC
+```
+
+O app é assinado com a chave de testes deste computador (`~/.android/debug.keystore`). Ao instalar por outro PC, desinstale o app antes.
+
+---
+
 ## Instalar a Kiki como Aplicativo no PC ou Android (PWA)
 
 A interface em `/` já inclui `manifest.json`, ícone SVG e *Screen Wake Lock*:
