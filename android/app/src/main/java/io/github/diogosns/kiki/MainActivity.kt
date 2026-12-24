@@ -14,6 +14,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -25,15 +26,18 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
+import org.json.JSONObject
 
 /**
  * A tela do app. Ela abre a mesma Kiki da nuvem usada no PC dentro de um WebView
  * (um navegador sem barra de endereço) e cuida do que só o Android resolve:
- * tela cheia, permissão do microfone, botão voltar e falta de internet.
+ * tela cheia, permissão do microfone, botão voltar, falta de internet e a luz do quarto.
  */
 class MainActivity : Activity() {
 
     private val kikiUri = Uri.parse(BuildConfig.KIKI_URL)
+
+    private val light by lazy { BedroomLight(this) }
 
     private lateinit var root: FrameLayout
     private lateinit var webView: WebView
@@ -42,6 +46,7 @@ class MainActivity : Activity() {
     /** Pedido de microfone da página, guardado enquanto o Android pergunta ao usuário. */
     private var pendingMicRequest: PermissionRequest? = null
     private var loadFailed = false
+    private var visible = false
     private val retry = Runnable { loadKiki() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,11 +81,14 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        visible = true
         webView.onResume()
         if (loadFailed) loadKiki()
     }
 
     override fun onStop() {
+        visible = false
+        light.stopListening()
         webView.onPause()
         root.removeCallbacks(retry)
         CookieManager.getInstance().flush() // grava o acesso do PIN antes que o app possa ser fechado
@@ -89,6 +97,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         root.removeCallbacks(retry)
+        light.close()
         root.removeView(webView)
         webView.destroy()
         super.onDestroy()
@@ -126,6 +135,8 @@ class MainActivity : Activity() {
         }
         webViewClient = KikiWebViewClient()
         webChromeClient = KikiWebChromeClient()
+        // A página enxerga estas funções como `window.KikiAndroid`
+        if (light.isConfigured) addJavascriptInterface(PageBridge(), "KikiAndroid")
     }
 
     private fun createOfflineView() = TextView(this).apply {
@@ -222,6 +233,34 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------------------------------------------------------------------
+    // Luz do quarto: a nuvem pede à página, e a página pede ao app
+    // ---------------------------------------------------------------------
+
+    private inner class PageBridge {
+
+        /** O WebView chama fora da thread principal; a resposta volta por `kikiLightResult`. */
+        @JavascriptInterface
+        fun setLight(requestId: String, on: Boolean) = runOnUiThread {
+            when {
+                // Fora da tela o Android deixa enviar, mas não deixa ouvir a lâmpada confirmar
+                !visible -> sendLightResult(requestId, getString(R.string.light_background))
+                light.hasPermission() -> light.set(on) { error -> sendLightResult(requestId, error) }
+                else -> {
+                    requestPermissions(BedroomLight.PERMISSIONS, LIGHT_REQUEST_CODE)
+                    sendLightResult(requestId, getString(R.string.light_permission))
+                }
+            }
+        }
+    }
+
+    /** `error` vazio significa que a lâmpada confirmou. */
+    private fun sendLightResult(requestId: String, error: String) {
+        if (isDestroyed) return
+        val args = "${JSONObject.quote(requestId)}, ${JSONObject.quote(error)}"
+        webView.evaluateJavascript("window.kikiLightResult?.($args)", null)
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -247,6 +286,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val MIC_REQUEST_CODE = 1
+        const val LIGHT_REQUEST_CODE = 2
         const val RETRY_MS = 5_000L
 
         const val CLOSE_DRAWER_JS = """

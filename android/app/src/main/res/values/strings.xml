@@ -3,4 +3,6 @@
     <string name="app_name">Kiki</string>
     <string name="offline">Sem conexão com a Kiki.\nVou tentar de novo sozinha, ou toque aqui.</string>
     <string name="mic_denied">Sem o microfone eu não consigo te ouvir. Libere em Configurações &gt; Apps &gt; Kiki &gt; Permissões.</string>
+    <string name="light_permission">Preciso da permissão de Bluetooth (dispositivos por perto) no celular. Libere e peça de novo.</string>
+    <string name="light_background">Não mexi na luz: a Kiki precisa estar aberta na tela do celular, com a tela ligada.</string>
 </resources>

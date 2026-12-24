@@ -6,6 +6,12 @@
     <!-- Sem esta permissão o WebView não consegue ligar o microfone com o cancelamento de eco -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
+    <!-- Enviar o sinal que liga e desliga a luz do quarto e ouvir a resposta dela -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

@@ -1,9 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application") // já inclui o Kotlin
 }
 
 // Para testar com um servidor no PC: gradlew installDebug -PkikiUrl=http://localhost:3001
 val kikiUrl = providers.gradleProperty("kikiUrl").orElse("https://kiki.diogosns.workers.dev")
+
+// Sinais da luz do quarto (luz.ligar e luz.desligar), só em local.properties: o repositório é público
+val localProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use(::load)
+}
 
 android {
     namespace = "io.github.diogosns.kiki"
@@ -17,6 +24,8 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "KIKI_URL", "\"${kikiUrl.get()}\"")
+        buildConfigField("String", "LIGHT_ON", "\"${localProperties.getProperty("luz.ligar", "")}\"")
+        buildConfigField("String", "LIGHT_OFF", "\"${localProperties.getProperty("luz.desligar", "")}\"")
     }
 
     buildFeatures {
