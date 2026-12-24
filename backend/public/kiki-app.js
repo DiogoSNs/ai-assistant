@@ -427,6 +427,19 @@
     mochiOverlay.classList.remove("visible");
   }
 
+  /** Dormindo de verdade ou só cochilando no PC (olhos fechados, mas ainda ouvindo "Kiki"). */
+  function isAsleep() {
+    return face.assistantState === "sleeping";
+  }
+
+  /** Toque durante o cochilo no PC: abre os olhos sem brincar; a brincadeira fica para o próximo toque. */
+  function wakeFromNap() {
+    hideMochiGif();
+    face.setState("standby");
+    scheduleSleepCountdown();
+    scheduleIdleRandomGif();
+  }
+
   function clearIdleGifTimer() {
     clearTimeout(mochiIdleTimer);
     mochiIdleTimer = null;
@@ -436,6 +449,7 @@
     clearIdleGifTimer();
     if (
       currentState !== "standby" ||
+      isAsleep() ||
       visualMode === "vector" ||
       !mochiCatalog.available ||
       isAnyMusicPlaying()
@@ -578,6 +592,7 @@
           desktopNapTimer = setTimeout(() => {
             if (currentState === "standby") {
               if (!isMochiGifPlaying()) hideMochiGif();
+              clearIdleGifTimer();
               face.setState("sleeping", "tired");
             }
           }, 5_000);
@@ -591,6 +606,7 @@
   // =========================================================================
 
   function triggerDizzyUniversal() {
+    if (isAsleep()) return;
     hideMochiGif();
     face.setTemporaryExpression("dizzy", 2800);
     lblScaleInfo.textContent = "Tonta! (@ @)";
@@ -627,6 +643,7 @@
 
       if (relY < 0.48 && stepDist > 0 && stepDist < 36) {
         petDistance += stepDist;
+        if (isAsleep()) return; // dormindo não reage a carinho
         const now = Date.now();
         if (petStartedAt === 0 && petDistance >= 20) {
           petStartedAt = now;
@@ -733,6 +750,11 @@
     }
 
     if (currentState === "standby") {
+      if (isAsleep()) {
+        wakeFromNap();
+        return;
+      }
+
       // Verifica spam rápido de cutucadas: angry -> furious -> crying (sem disparar GIFs por cima!)
       const now = Date.now();
       const sincePrevClick = now - lastStageClickAt;
@@ -2027,7 +2049,7 @@
       hideMochiGif();
       clearIdleGifTimer();
     } else if (currentState === "standby") {
-      if (mode === "mochi") {
+      if (mode === "mochi" && !isAsleep()) {
         triggerNextScaleReaction();
       } else {
         hideMochiGif();
