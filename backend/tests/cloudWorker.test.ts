@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { registerRoutes } from "../src/app.js";
@@ -6,6 +7,7 @@ import {
   constantTimeStringEqual,
   deriveSessionToken,
   isRequestAuthorized,
+  verifyPinAttempt,
 } from "../src/security/pinAuth.js";
 import {
   SqliteGoogleTokenStore,
@@ -18,6 +20,11 @@ import {
   initKikiSqliteSchema,
   type SqliteExecutor,
 } from "../src/worker/sqliteStores.js";
+import {
+  PinRateLimiter,
+  type AttemptMap,
+  type PinGuard,
+} from "../src/security/pinRateLimiter.js";
 import { RemotePcBridgeProvider } from "../src/worker/remotePcBridge.js";
 import type { ServerMessage } from "../src/protocol/messages.js";
 
@@ -73,16 +80,19 @@ describe("Etapa 6A — Segurança por PIN e Persistência SQLite (Cloudflare Wor
     expect(await constantTimeStringEqual(pin, pin)).toBe(true);
     expect(await constantTimeStringEqual("000000", pin)).toBe(false);
 
-    const token = await deriveSessionToken(pin);
+    const secret = "s".repeat(64);
+    const token = await deriveSessionToken(pin, secret);
     const reqWithCookie = new Request("https://kiki.example.workers.dev/api/mochi-gifs", {
       headers: { Cookie: `${KIKI_SESSION_COOKIE}=${token}` },
     });
-    expect(await isRequestAuthorized(reqWithCookie, pin)).toBe(true);
+    expect(await isRequestAuthorized(reqWithCookie, pin, secret)).toBe(true);
+    expect(await isRequestAuthorized(reqWithCookie, "123456", secret)).toBe(false);
+    expect(await isRequestAuthorized(reqWithCookie, pin, "x".repeat(64))).toBe(false);
 
     const reqWithHeader = new Request("https://kiki.example.workers.dev/api/mochi-gifs", {
       headers: { "X-Kiki-Pin": pin },
     });
-    expect(await isRequestAuthorized(reqWithHeader, pin)).toBe(true);
+    expect(await isRequestAuthorized(reqWithHeader, pin, secret)).toBe(true);
 
     const app = registerRoutes(new Hono(), {
       accessPin: pin,
@@ -129,9 +139,10 @@ describe("Etapa 6A — Segurança por PIN e Persistência SQLite (Cloudflare Wor
     expect(await unlockedHome.text()).toContain("KIKI_UNLOCKED");
   });
 
-  it("bloqueia o PIN após 5 palpites diferentes, inclusive por cookie forjado, sem derrubar quem já entrou", async () => {
+  it("bloqueia o PIN após 5 palpites diferentes sem derrubar quem já entrou", async () => {
     const pin = "987654";
-    const app = registerRoutes(new Hono(), { accessPin: pin });
+    const sessionSecret = "s".repeat(64);
+    const app = registerRoutes(new Hono(), { accessPin: pin, sessionSecret });
     const tryPin = (value: string) =>
       app.request("/auth/pin", {
         method: "POST",
@@ -141,20 +152,56 @@ describe("Etapa 6A — Segurança por PIN e Persistência SQLite (Cloudflare Wor
 
     // Repetir o mesmo palpite não conta de novo
     for (let i = 0; i < 8; i++) expect((await tryPin("000000")).status).toBe(401);
-    for (const guess of ["1", "2"]) expect((await tryPin(guess)).status).toBe(401);
-    for (const forged of ["aaa", "bbb"]) {
-      await app.request("/api/voices", {
-        headers: { Cookie: `${KIKI_SESSION_COOKIE}=${forged}` },
-      });
-    }
+    for (const guess of ["1", "2", "3"]) expect((await tryPin(guess)).status).toBe(401);
+    expect((await tryPin("4")).status).toBe(429);
 
     const blocked = await tryPin(pin);
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0);
 
-    const cookie = `${KIKI_SESSION_COOKIE}=${await deriveSessionToken(pin)}`;
+    const cookie = `${KIKI_SESSION_COOKIE}=${await deriveSessionToken(pin, sessionSecret)}`;
     const device = await app.request("/api/voices", { headers: { Cookie: cookie } });
     expect(device.status).toBe(200);
+  });
+
+  it("recusa cookie calculado só a partir do PIN, como fazia a versão antiga", async () => {
+    const pin = "987654";
+    const app = registerRoutes(new Hono(), { accessPin: pin });
+    const oldToken = createHmac("sha256", pin).update("kiki-cloud-session-v1").digest("hex");
+    for (const token of [oldToken, await deriveSessionToken(pin, pin)]) {
+      const res = await app.request("/api/voices", {
+        headers: { Cookie: `${KIKI_SESSION_COOKIE}=${token}` },
+      });
+      expect(res.status).toBe(401);
+    }
+  });
+
+  it("tentativas simultâneas não passam juntas pelo limite", async () => {
+    const store = new PinRateLimiter();
+    const later = () => new Promise((r) => setTimeout(r, 1));
+    const guard: PinGuard = {
+      retryAfter: async (c) => (await later(), store.retryAfter(c)),
+      recordFailure: async (c, g) => (await later(), store.recordFailure(c, g)),
+      recordSuccess: async (c) => (await later(), store.recordSuccess(c)),
+    };
+    const guesses = Array.from({ length: 200 }, (_, i) => String(987_455 + i));
+    const results = await Promise.all(
+      guesses.map((g) => verifyPinAttempt(g, "987654", guard, "a")),
+    );
+    expect(results.some((r) => r.ok)).toBe(false);
+    expect(store.retryAfter("a")).toBeGreaterThan(0);
+  });
+
+  it("não guarda palpites sem fim durante um ataque", () => {
+    let saved: AttemptMap = {};
+    const limiter = new PinRateLimiter({
+      load: () => structuredClone(saved),
+      save: (a) => {
+        saved = a;
+      },
+    });
+    for (let i = 0; i < 500; i++) limiter.recordFailure("a", `errado${i}`);
+    expect(saved.a?.seen).toHaveLength(5);
   });
 
   it("recusa comandos vindos de outro site aberto no navegador", async () => {

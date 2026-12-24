@@ -17,6 +17,7 @@ import {
   KIKI_SESSION_COOKIE,
   authorizeRequest,
   buildSessionSetCookieHeader,
+  createSessionSecret,
   isForeignOrigin,
   pinRejectedResponse,
   renderPinUnlockHtml,
@@ -48,6 +49,8 @@ export interface RegisterRoutesOptions {
   upgradeWebSocket?: UpgradeWebSocket;
   /** PIN opcional para proteger o acesso quando publicado na internet. */
   accessPin?: string;
+  /** Chave que assina o cookie do PIN; sem ela, vale uma aleatória até o servidor reiniciar. */
+  sessionSecret?: string;
   /** Sobrescrita opcional dos tempos da sessão (útil em testes automatizados). */
   sessionConfig?: Partial<SessionConfig>;
   /** Fábrica que cria uma instância do Cérebro (Kiki) para cada conexão WebSocket. */
@@ -111,6 +114,7 @@ export function registerRoutes(
   {
     upgradeWebSocket,
     accessPin,
+    sessionSecret = createSessionSecret(),
     sessionConfig,
     createBrain,
     stt,
@@ -165,7 +169,11 @@ export function registerRoutes(
       );
       if (!check.ok) return pinRejectedResponse(check.retryAfter);
       const isHttps = new URL(c.req.url).protocol === "https:";
-      const setCookie = await buildSessionSetCookieHeader(configuredPin, isHttps);
+      const setCookie = await buildSessionSetCookieHeader(
+        configuredPin,
+        sessionSecret,
+        isHttps,
+      );
       return c.json({ ok: true }, 200, { "Set-Cookie": setCookie });
     });
 
@@ -183,6 +191,7 @@ export function registerRoutes(
       const check = await authorizeRequest(
         c.req.raw,
         configuredPin,
+        sessionSecret,
         guard,
         clientOf(c.env),
       );

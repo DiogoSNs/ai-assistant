@@ -80,6 +80,8 @@ export class PinRateLimiter implements PinGuard {
   public recordFailure(client: string, guess: string): void {
     const now = Date.now();
     const attempts = this.load(now);
+    // Já bloqueado: anotar mais palpites só faria o registro crescer durante um ataque
+    if (attempts[client]?.blockedUntil || attempts[GLOBAL_KEY]?.blockedUntil) return;
     const print = createHash("sha256").update(guess).digest("hex").slice(0, 16);
 
     const known = attempts[client]?.seen.includes(print) ?? false;

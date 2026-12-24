@@ -7,7 +7,9 @@ import type { PinGuard } from "./pinRateLimiter.js";
 // ============================================================================
 
 export const KIKI_SESSION_COOKIE = "kiki_session";
-const SESSION_CONTEXT = "kiki-cloud-session-v1";
+const SESSION_CONTEXT = "kiki-cloud-session-v2";
+/** Tamanho mínimo da chave que assina o cookie (o recomendado são 64 caracteres hexadecimais). */
+export const MIN_SESSION_SECRET_LENGTH = 32;
 const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 90; // 90 dias
 
 function toHex(bytes: Uint8Array): string {
@@ -34,12 +36,24 @@ export async function constantTimeStringEqual(
   return nodeTimingSafeEqual(new Uint8Array(aBuf), new Uint8Array(bBuf));
 }
 
-/** Gera token determinístico assinado por HMAC-SHA256 derivado do PIN configurado. */
-export async function deriveSessionToken(pin: string): Promise<string> {
+/** Chave aleatória de 256 bits para assinar o cookie quando não há uma configurada. */
+export function createSessionSecret(): string {
+  return toHex(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+/**
+ * Token do cookie, assinado com uma chave secreta que só o servidor conhece. O PIN é
+ * curto e o código é público: um token feito só do PIN poderia ser calculado por qualquer um.
+ * O PIN entra no texto assinado para que trocá-lo desconecte todos os aparelhos.
+ */
+export async function deriveSessionToken(
+  pin: string,
+  sessionSecret: string,
+): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
-    encoder.encode(pin),
+    encoder.encode(sessionSecret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
@@ -47,7 +61,7 @@ export async function deriveSessionToken(pin: string): Promise<string> {
   const sig = await crypto.subtle.sign(
     "HMAC",
     key,
-    encoder.encode(SESSION_CONTEXT),
+    encoder.encode(`${SESSION_CONTEXT}|${pin}`),
   );
   return toHex(new Uint8Array(sig));
 }
@@ -78,6 +92,7 @@ export function getCookieValue(
 export async function isRequestAuthorized(
   request: Request,
   expectedPin: string | undefined,
+  sessionSecret: string,
 ): Promise<boolean> {
   const pin = expectedPin?.trim();
   if (!pin) return true; // Sem PIN configurado -> modo dev aberto
@@ -93,13 +108,16 @@ export async function isRequestAuthorized(
   );
   if (!cookieToken) return false;
 
-  const expectedToken = await deriveSessionToken(pin);
+  const expectedToken = await deriveSessionToken(pin, sessionSecret);
   return constantTimeStringEqual(cookieToken, expectedToken);
 }
 
 export type PinCheck = { ok: true } | { ok: false; retryAfter: number };
 
-/** Confere um PIN digitado respeitando o limite de tentativas. */
+/**
+ * Confere um PIN digitado respeitando o limite de tentativas. O palpite é anotado antes
+ * da resposta: assim, muitas tentativas ao mesmo tempo não passam juntas pelo limite.
+ */
 export async function verifyPinAttempt(
   provided: string,
   expectedPin: string,
@@ -108,22 +126,27 @@ export async function verifyPinAttempt(
 ): Promise<PinCheck> {
   const retryAfter = await guard.retryAfter(client);
   if (retryAfter > 0) return { ok: false, retryAfter };
-  if (provided && (await constantTimeStringEqual(provided, expectedPin))) {
-    await guard.recordSuccess(client);
-    return { ok: true };
+  if (!provided) return { ok: false, retryAfter: 0 };
+
+  await guard.recordFailure(client, provided);
+  const blockedNow = await guard.retryAfter(client);
+  if (blockedNow > 0) return { ok: false, retryAfter: blockedNow };
+  if (!(await constantTimeStringEqual(provided, expectedPin))) {
+    return { ok: false, retryAfter: 0 };
   }
-  if (provided) await guard.recordFailure(client, provided);
-  return { ok: false, retryAfter: await guard.retryAfter(client) };
+  await guard.recordSuccess(client);
+  return { ok: true };
 }
 
 /**
- * Autoriza uma requisição contando palpites errados. O cookie deriva do PIN, então
- * cookies forjados também são palpites e entram no mesmo limite. Um cookie válido
+ * Autoriza uma requisição. O PIN no header entra no limite de tentativas; o cookie não,
+ * porque é assinado com 256 bits e não dá para adivinhar. Por isso um cookie válido
  * sempre passa, mesmo com o endereço bloqueado.
  */
 export async function authorizeRequest(
   request: Request,
   expectedPin: string,
+  sessionSecret: string,
   guard: PinGuard,
   client: string,
 ): Promise<PinCheck> {
@@ -131,14 +154,8 @@ export async function authorizeRequest(
   if (headerPin) {
     return verifyPinAttempt(headerPin, expectedPin, guard, client);
   }
-  if (await isRequestAuthorized(request, expectedPin)) return { ok: true };
-
-  const cookie = getCookieValue(
-    request.headers.get("cookie"),
-    KIKI_SESSION_COOKIE,
-  );
-  if (cookie) await guard.recordFailure(client, cookie);
-  return { ok: false, retryAfter: await guard.retryAfter(client) };
+  const authorized = await isRequestAuthorized(request, expectedPin, sessionSecret);
+  return authorized ? { ok: true } : { ok: false, retryAfter: 0 };
 }
 
 /** Resposta JSON padrão para PIN ausente/errado (401) ou excesso de tentativas (429). */
@@ -176,9 +193,10 @@ export function isForeignOrigin(request: Request): boolean {
 /** Monta o header Set-Cookie seguro (`HttpOnly`, `SameSite=Lax`, `Secure` em HTTPS). */
 export async function buildSessionSetCookieHeader(
   pin: string,
+  sessionSecret: string,
   isHttps: boolean,
 ): Promise<string> {
-  const token = await deriveSessionToken(pin);
+  const token = await deriveSessionToken(pin, sessionSecret);
   const attrs = [
     `${KIKI_SESSION_COOKIE}=${encodeURIComponent(token)}`,
     "Path=/",

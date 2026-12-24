@@ -25,6 +25,7 @@ import {
 import {
   KIKI_SESSION_COOKIE,
   authorizeRequest,
+  MIN_SESSION_SECRET_LENGTH,
   buildSessionSetCookieHeader,
   isForeignOrigin,
   pinRejectedResponse,
@@ -79,6 +80,7 @@ const ALLOWED_SYNC_KEYS = new Set([
 
 interface WorkerSecretsEnv extends Env {
   KIKI_ACCESS_PIN?: string;
+  KIKI_SESSION_SECRET?: string;
   GOOGLE_TTS_API_KEY?: string;
   GOOGLE_TTS_MAX_MONTHLY_CHARS?: string;
   GOOGLE_CLIENT_ID?: string;
@@ -476,6 +478,17 @@ export default {
         );
       }
 
+      const sessionSecret = env.KIKI_SESSION_SECRET?.trim() ?? "";
+      if (expectedPin && sessionSecret.length < MIN_SESSION_SECRET_LENGTH && path !== "/health") {
+        return Response.json(
+          {
+            error:
+              "Chave do cookie não configurada. Rode 'npx wrangler secret put KIKI_SESSION_SECRET' em backend/ com 64 caracteres aleatórios.",
+          },
+          { status: 503 },
+        );
+      }
+
       const changesState = !["GET", "HEAD", "OPTIONS"].includes(request.method);
       if ((changesState || path === "/ws") && isForeignOrigin(request)) {
         return Response.json({ error: "Origem não permitida." }, { status: 403 });
@@ -509,6 +522,7 @@ export default {
           if (!check.ok) return pinRejectedResponse(check.retryAfter);
           const setCookie = await buildSessionSetCookieHeader(
             expectedPin,
+            sessionSecret,
             url.protocol === "https:",
           );
           return Response.json(
@@ -521,7 +535,13 @@ export default {
 
       // 3. Verificação obrigatória do PIN para todas as rotas exceto /health
       if (expectedPin && path !== "/health") {
-        const check = await authorizeRequest(request, expectedPin, guard, client);
+        const check = await authorizeRequest(
+          request,
+          expectedPin,
+          sessionSecret,
+          guard,
+          client,
+        );
         if (!check.ok) {
           if (
             request.method === "GET" &&
