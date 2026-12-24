@@ -59,6 +59,7 @@
 
   const btnWake = $("btn-wake");
   const btnListen = $("btn-listen");
+  const btnTalk = $("btn-talk");
   const btnInterrupt = $("btn-interrupt");
   const btnSleep = $("btn-sleep");
   const btnFullscreen = $("btn-fullscreen");
@@ -186,8 +187,13 @@
   let recordingStartedAt = 0;
   let lastLoudAt = 0;
 
-  const SpeechRecognitionAPI =
-    window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Dentro do app Android o reconhecimento do navegador existe, mas não funciona
+  const androidApp = /\bKikiAndroid\//.test(navigator.userAgent);
+  const SpeechRecognitionAPI = androidApp
+    ? undefined
+    : window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Sem como ouvir "Kiki", a tela mostra um botão para falar
+  const needsTalkButton = !desktopApi && !SpeechRecognitionAPI;
   let passiveRecognition = null;
   let passiveActive = false;
   let passiveWakeCooldownUntil = 0;
@@ -331,6 +337,12 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && currentState !== "sleeping") {
       requestWakeLock();
+    }
+    // Minimizou o app do celular no meio da escuta: solta o microfone na hora
+    if (androidApp && document.visibilityState === "hidden" && currentState === "listening") {
+      stopRecording(true);
+      releaseMediaStreamOnly();
+      sendWs({ type: "listen_stop", reason: "tap_cancel" });
     }
   });
 
@@ -1734,6 +1746,13 @@
     btnListen.disabled =
       isSleeping || currentState === "thinking" || currentState === "speaking";
     btnInterrupt.disabled = currentState !== "speaking" && currentState !== "thinking";
+    const talkMode =
+      currentState === "listening" ? "listening" : btnInterrupt.disabled ? "idle" : "busy";
+    btnTalk.dataset.mode = talkMode;
+    btnTalk.setAttribute(
+      "aria-label",
+      { idle: "Falar com a Kiki", listening: "Terminei de falar", busy: "Interromper a Kiki" }[talkMode],
+    );
   }
 
   /** Espera 1s, 2s, 4s... até 30s entre tentativas, com variação para não sincronizar aparelhos. */
@@ -2015,6 +2034,38 @@
     sendWs({ type: "wake" });
   }
 
+  /** Um só comando para conversar: chama a Kiki, encerra a sua fala ou interrompe a dela. */
+  async function talkOrInterrupt(keyword) {
+    if (currentState === "sleeping") {
+      cancelSleepBlackout();
+      await wakeKikiAction();
+      // Espera ela acordar: pela internet do celular a resposta pode demorar
+      const deadline = Date.now() + 5000;
+      while (currentState === "sleeping" && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (currentState === "standby") sendWs({ type: "wake_word", keyword });
+      return;
+    }
+    if (currentState === "standby") {
+      hideMochiGif();
+      sendWs({ type: "wake_word", keyword });
+      return;
+    }
+    if (currentState === "speaking" || currentState === "thinking") {
+      stopAudioPlayback();
+      sendWs({ type: "interrupt" });
+      return;
+    }
+    if (currentState === "listening") {
+      if (speechDetectedInTurn) stopRecording(false);
+      else {
+        stopRecording(true);
+        sendWs({ type: "listen_stop", reason: "tap_cancel" });
+      }
+    }
+  }
+
   function setDrawerOpen(open) {
     const hadFocus = drawer.contains(document.activeElement);
     drawer.classList.toggle("open", open);
@@ -2167,35 +2218,7 @@
       }
     });
 
-    desktopApi.onHotkey?.(async () => {
-      if (currentState === "sleeping") {
-        cancelSleepBlackout();
-        await wakeKikiAction();
-        setTimeout(() => {
-          if (currentState === "standby") {
-            sendWs({ type: "wake_word", keyword: "hotkey" });
-          }
-        }, 300);
-        return;
-      }
-      if (currentState === "standby") {
-        hideMochiGif();
-        sendWs({ type: "wake_word", keyword: "hotkey" });
-        return;
-      }
-      if (currentState === "speaking" || currentState === "thinking") {
-        stopAudioPlayback();
-        sendWs({ type: "interrupt" });
-        return;
-      }
-      if (currentState === "listening") {
-        if (speechDetectedInTurn) stopRecording(false);
-        else {
-          stopRecording(true);
-          sendWs({ type: "listen_stop", reason: "tap_cancel" });
-        }
-      }
-    });
+    desktopApi.onHotkey?.(() => talkOrInterrupt("hotkey"));
 
     desktopApi.onToggleDrawer?.((open) => {
       setDrawerOpen(Boolean(open));
@@ -2238,6 +2261,19 @@
   btnSleep.addEventListener("click", () => {
     stopAudioPlayback();
     sendWs({ type: "sleep", reason: "manual" });
+  });
+  if (needsTalkButton) {
+    btnTalk.hidden = false;
+    document.body.classList.add("has-talk-button");
+    lblPassive.textContent = "toque no microfone";
+    $("chat-empty").textContent = "Toque no microfone ou escreva aqui embaixo.";
+  }
+  btnTalk.addEventListener("click", () => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      showNotice("Sem conexão. Tentando voltar...", 4000);
+      return;
+    }
+    void talkOrInterrupt("talk_button");
   });
   btnListen.addEventListener("click", () => {
     recognitionBlocked = false;
