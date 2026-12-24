@@ -206,6 +206,7 @@
   const wakeEngine = desktopApi || androidWake;
   const voiceId = window.KikiVoiceId;
   let voiceIdReady = false; // os arquivos do modelo existem neste servidor
+  let voiceMode = null; // "off" | "recognize" | "owner_only"; nulo = o servidor ainda não disse
   let voiceCheckId = 0;
   let voiceLesson = null; // AbortController enquanto ele ensina a voz
   /** O app chama com `error` vazio quando a lâmpada confirmou, ou com o motivo da falha. */
@@ -1180,11 +1181,14 @@
     }
   }
 
-  /** Manda a fala e, se ela já conhece a voz dele, confere quem falou enquanto a nuvem transcreve. */
+  // Sem esperar `voiceIdReady`: a primeira fala depois de abrir também precisa ser conferida
+  const usesVoiceId = () => voiceId.enrolled && (voiceMode ?? "off") !== "off";
+
+  /** Manda a fala e, se o uso da voz estiver ligado, confere quem falou enquanto a nuvem transcreve. */
   function sendUserAudio(bytes, mimeType) {
     let binary = "";
     for (const byte of bytes) binary += String.fromCharCode(byte);
-    const checkVoice = voiceIdReady && voiceId.enrolled;
+    const checkVoice = usesVoiceId();
     const voiceCheck = ++voiceCheckId;
     sendWs({ type: "user_audio", audioBase64: btoa(binary), mimeType, ...(checkVoice ? { voiceCheck } : {}) });
     if (!checkVoice) return;
@@ -1410,7 +1414,7 @@
         const normalized = `Kiki, ${afterWake}`;
         appendChat("didi", normalized);
         // Aqui o navegador só entrega o texto: sem o som, não dá para saber quem falou
-        const speaker = voiceIdReady && voiceId.enrolled ? { speaker: "unsure" } : {};
+        const speaker = (voiceMode ?? "off") === "off" ? {} : { speaker: "unsure" };
         sendWs({ type: "user_text", text: normalized, ...speaker });
         return;
       }
@@ -1971,6 +1975,9 @@
           currentState = msg.state;
           face.setState(msg.state, msg.mood);
           updateControlsState();
+          setVoiceMode(msg.voiceMode ?? null);
+          sendVoiceIdStatus();
+          if (!voiceIdReady) initVoiceId();
           updateStatusBadge(msg.state);
           if (wakeEngine) {
             shouldStayAwake = true;
@@ -2106,6 +2113,10 @@
           if (typeof msg.talkButton === "boolean" && androidWake) setTalkButton(msg.talkButton);
           break;
 
+        case "voice_mode":
+          setVoiceMode(msg.mode, msg.error);
+          break;
+
         case "pc_command":
           if (desktopApi && typeof desktopApi.executePcCommand === "function") {
             desktopApi
@@ -2216,7 +2227,7 @@
     }
   }
 
-  /** Ouviram "Kiki": começa a escutar o pedido. */
+  /** Pede ao servidor para começar a escutar. */
   function callKiki() {
     if (currentState !== "standby" && currentState !== "sleeping") return;
     hideMochiGif();
@@ -2248,7 +2259,6 @@
   if (androidWake) {
     window.kikiInterruptWord = interruptKiki;
     window.kikiWakeWord = () => {
-      wakePendingUntil = Date.now() + 15_000; // sem conexão, o "welcome" atende o chamado
       const audio = androidWake.takeCommand?.();
       wakeCommand = audio ? { audio, validUntil: wakePendingUntil } : null;
       callKiki();
@@ -2357,12 +2367,47 @@
   // Reconhecer a voz do dono
   function updateVoiceIdUi() {
     const { enrolled } = voiceId;
+    const safe = voiceMode === "owner_only";
+    const teaching = Boolean(voiceLesson);
+    // Com um uso ligado, sempre dá para desligar, mesmo que a marca da voz tenha sumido
+    const inUse = (voiceMode ?? "off") !== "off";
+    $("group-voice-id").hidden = !(voiceIdReady && voiceMode) && !inUse;
+    document.body.classList.toggle("safe-mode", safe);
     $("lbl-voice-id").textContent = enrolled
       ? "Ela já conhece sua voz neste aparelho"
-      : "Só você é chamado pelo apelido. Fica guardado neste aparelho";
-    btnVoiceTeach.textContent = voiceLesson ? "Cancelar" : enrolled ? "Ensinar de novo" : "Ensinar";
-    $("row-voice-forget").hidden = !enrolled || Boolean(voiceLesson);
-    $("voice-lesson").hidden = !voiceLesson;
+      : "Ensine uma vez em cada aparelho. Sua voz não sai daqui";
+    btnVoiceTeach.textContent = teaching ? "Cancelar" : enrolled ? "Ensinar de novo" : "Ensinar";
+    btnVoiceTeach.hidden = safe; // senão qualquer um ensinaria a própria voz
+    $("voice-lesson").hidden = !teaching;
+    $("row-safe-mode").hidden = teaching || !(enrolled || safe);
+    $("lbl-safe-mode").textContent = safe
+      ? "Ligado. Para desligar, peça com a sua voz ou use o PIN"
+      : "Só responde à sua voz";
+    setSwitch($("btn-safe-mode"), safe);
+    $("row-voice-recognize").hidden = teaching || safe || !(enrolled || inUse);
+    setSwitch($("btn-voice-recognize"), voiceMode === "recognize");
+    $("row-voice-forget").hidden = teaching || !enrolled || !inUse;
+    $("btn-voice-forget").hidden = safe;
+  }
+
+  /** O servidor é quem decide o modo; a página só mostra e prepara o que ele precisa. */
+  function setVoiceMode(mode, error = "") {
+    const changed = mode !== voiceMode;
+    voiceMode = mode;
+    if (changed || error) {
+      clearTimeout(pinReplyTimer);
+      $("lbl-safe-pin").textContent = error;
+      $("txt-safe-pin").value = "";
+    }
+    if (mode !== "owner_only") $("form-safe-pin").hidden = true;
+    else if (error) $("txt-safe-pin").focus();
+    if (error && $("form-safe-pin").hidden) showNotice(error, 4000);
+    if (changed && usesVoiceId()) voiceId.warmUp();
+    updateVoiceIdUi();
+  }
+
+  function sendVoiceIdStatus() {
+    if (voiceMode) sendWs({ type: "voice_id_status", taught: voiceId.enrolled });
   }
 
   function showVoiceResult({ who, score, minimum }) {
@@ -2403,7 +2448,8 @@
     updateVoiceIdUi();
     try {
       await voiceId.enroll({ onStep: showVoiceStep, signal: lesson.signal });
-      showNotice("Pronto, agora eu conheço sua voz!", 5000);
+      sendVoiceIdStatus();
+      showNotice("Pronto, agora eu conheço sua voz! Escolha no menu como usar.", 6000);
     } catch (error) {
       if (!lesson.signal.aborted) {
         const denied = error?.name === "NotAllowedError";
@@ -2416,18 +2462,55 @@
     }
   }
 
-  async function initVoiceId() {
-    voiceIdReady = await voiceId.isAvailable();
-    if (!voiceIdReady) return;
-    $("group-voice-id").hidden = false;
-    updateVoiceIdUi();
-    if (voiceId.enrolled) voiceId.warmUp();
+  let pinReplyTimer = null;
+  let voiceIdSearch = null;
+  /** Procura o modelo neste servidor. Sem internet na hora, tenta de novo ao reconectar. */
+  function initVoiceId() {
+    voiceIdSearch ??= voiceId.isAvailable().then((available) => {
+      voiceIdSearch = null;
+      voiceIdReady = available;
+      if (available) updateVoiceIdUi();
+    });
   }
 
   btnVoiceTeach.addEventListener("click", () => (voiceLesson ? voiceLesson.abort() : teachVoice()));
+  $("btn-safe-mode").addEventListener("click", () => {
+    if (voiceMode !== "owner_only") {
+      sendWs({ type: "set_voice_mode", mode: "owner_only" });
+      return;
+    }
+    const form = $("form-safe-pin");
+    form.hidden = !form.hidden;
+    $("lbl-safe-pin").textContent = "";
+    $("txt-safe-pin").value = "";
+    if (!form.hidden) $("txt-safe-pin").focus();
+  });
+  $("form-safe-pin").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (ws?.readyState !== WebSocket.OPEN) {
+      $("lbl-safe-pin").textContent = "Sem conexão. Tente de novo em instantes.";
+      return;
+    }
+    sendWs({ type: "set_voice_mode", mode: "off", pin: $("txt-safe-pin").value });
+    $("lbl-safe-pin").textContent = "Conferindo...";
+    clearTimeout(pinReplyTimer);
+    pinReplyTimer = setTimeout(() => {
+      $("lbl-safe-pin").textContent = "A conexão caiu. Tente de novo em instantes.";
+      ws?.close();
+    }, 6000);
+  });
+  $("btn-voice-recognize").addEventListener("click", () =>
+    sendWs({ type: "set_voice_mode", mode: voiceMode === "recognize" ? "off" : "recognize" }),
+  );
   $("btn-voice-forget").addEventListener("click", () => {
+    if (ws?.readyState !== WebSocket.OPEN) {
+      showNotice("Sem conexão. Tente de novo em instantes.", 4000);
+      return;
+    }
     voiceId.forget();
     $("lbl-voice-last").textContent = "Nenhuma ainda";
+    sendWs({ type: "set_voice_mode", mode: "off" });
+    sendVoiceIdStatus();
     updateVoiceIdUi();
   });
 
@@ -2746,6 +2829,5 @@
   applySavedPrefs();
   loadMochiCatalog();
   initIntegrationsStatus();
-  initVoiceId();
   connectWs();
 })();

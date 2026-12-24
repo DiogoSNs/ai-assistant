@@ -400,7 +400,7 @@
     .tab-panel.active { display: flex; }
 
     .quit-btn {
-      margin: 0 18px 16px;
+      margin: 10px 18px 16px;
       padding: 12px;
       border: 1px solid var(--border);
       border-radius: 14px;
@@ -565,6 +565,9 @@
       margin: 2px 0 -6px 4px;
     }
 
+    /* Sem espaço, o painel rola; sem isto, os cards encolhiam e cortavam a última linha */
+    .card, .expr-accordion { flex-shrink: 0; }
+
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -581,7 +584,8 @@
       border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     }
 
-    .row:last-child { border-bottom: none; }
+    /* Última linha visível: no celular, a última do card pode estar escondida */
+    .row:not(:has(~ :not([hidden]))) { border-bottom: none; }
     .row[hidden] { display: none; }
 
     .row-info {
@@ -661,6 +665,28 @@
     .row-sub.wrap { white-space: normal; }
 
     #group-voice-id:not([hidden]) { display: contents; }
+
+    .pin-form { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+    .pin-form[hidden] { display: none; }
+    .pin-form input {
+      flex: 1;
+      min-width: 0;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.35);
+      color: var(--text);
+      font: inherit;
+      font-size: 16px; /* menor que isso, o celular dá zoom ao tocar */
+    }
+    .pin-form output { flex-basis: 100%; color: var(--danger); font-size: 11.5px; }
+    .pin-form output:empty { display: none; }
+
+    /* Modo segurança: a conversa do dono não fica à vista de quem abrir o menu */
+    .safe-mode .chat-msg { display: none; }
+    #chat-hidden { display: none; margin: auto; padding: 0 20px; color: var(--muted); font-size: 12px; text-align: center; }
+    .safe-mode #chat-hidden { display: block; }
+    .safe-mode #chat-empty { display: none; }
 
     .voice-lesson { padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
     .voice-lesson p { margin: 6px 0 0; min-height: 2.7em; font-size: 17px; font-weight: 600; line-height: 1.35; }
@@ -1054,6 +1080,7 @@
 
       <div class="chat-wrap">
         <div id="chat-box" class="chat-box">
+          <p id="chat-hidden">A conversa fica escondida enquanto o modo segurança está ligado.</p>
           <div id="chat-empty" class="chat-empty">
             Chame por <strong>"Kiki"</strong> ou escreva aqui embaixo.
           </div>
@@ -1140,6 +1167,25 @@
           <div id="voice-lesson" class="voice-lesson" aria-live="polite" hidden>
             <span id="lbl-voice-step" class="row-sub wrap"></span>
             <p id="lbl-voice-phrase"></p>
+          </div>
+          <div id="row-safe-mode" class="row" hidden>
+            <div class="row-info">
+              <span class="row-title">Modo segurança</span>
+              <span id="lbl-safe-mode" class="row-sub wrap"></span>
+            </div>
+            <button id="btn-safe-mode" class="switch-btn" type="button" role="switch" aria-checked="false" aria-label="Modo segurança"></button>
+          </div>
+          <form id="form-safe-pin" class="pin-form" hidden>
+            <input id="txt-safe-pin" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="64" placeholder="PIN para desligar" aria-label="PIN para desligar o modo segurança" required />
+            <button class="mini-btn" type="submit">Desligar</button>
+            <output id="lbl-safe-pin" role="alert"></output>
+          </form>
+          <div id="row-voice-recognize" class="row" hidden>
+            <div class="row-info">
+              <span class="row-title">Diferenciar visitas</span>
+              <span class="row-sub wrap">Fala com todos, mas só você é o Didi e só você vê agenda, e-mails e notas</span>
+            </div>
+            <button id="btn-voice-recognize" class="switch-btn" type="button" role="switch" aria-checked="false" aria-label="Diferenciar visitas"></button>
           </div>
           <div id="row-voice-forget" class="row" hidden>
             <div class="row-info">

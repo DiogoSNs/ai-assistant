@@ -34,6 +34,7 @@
 
   // Uma conferência que trava não pode segurar as próximas para sempre
   const WORKER_TIMEOUT_MS = 60_000;
+  const LOAD_TIMEOUT_MS = 5 * 60_000; // a primeira carga baixa 23 MB
 
   let worker = null;
   let lastId = 0;
@@ -42,7 +43,10 @@
   function dropWorker(message) {
     worker?.terminate();
     worker = null;
-    for (const { reject } of pending.values()) reject(new Error(message));
+    for (const { reject, timer } of pending.values()) {
+      clearTimeout(timer); // senão derrubaria também o próximo worker
+      reject(new Error(message));
+    }
     pending.clear();
   }
 
@@ -61,7 +65,8 @@
     }
     return new Promise((resolve, reject) => {
       const id = ++lastId;
-      const timer = setTimeout(() => dropWorker("o reconhecedor de voz não respondeu"), WORKER_TIMEOUT_MS);
+      const limitMs = message.type === "load" ? LOAD_TIMEOUT_MS : WORKER_TIMEOUT_MS;
+      const timer = setTimeout(() => dropWorker("o reconhecedor de voz não respondeu"), limitMs);
       pending.set(id, { resolve, reject, timer });
       worker.postMessage({ id, ...message }, transfer);
     });
