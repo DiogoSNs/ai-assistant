@@ -14,6 +14,7 @@ import {
 } from "../protocol/messages.js";
 import { ConfirmationManager } from "../tools/confirmationManager.js";
 import type { DeviceLocation } from "../tools/types.js";
+import type { PreferenceStore } from "./preferences.js";
 import type { ReminderService } from "./reminders.js";
 import {
   DEFAULT_KIKI_VOICE,
@@ -98,6 +99,8 @@ export interface AssistantSessionOptions {
   defaultVoice?: string;
   /** Lembretes persistentes compartilhados. Se omitido, vivem só nesta conexão. */
   reminders?: ReminderService;
+  /** Onde ficam a voz e o volume escolhidos. Se omitido, valem só nesta conexão. */
+  preferences?: PreferenceStore;
 }
 
 /**
@@ -125,6 +128,7 @@ export class AssistantSession {
   private readonly stt?: STTProvider;
   private readonly tts?: TTSProvider;
   private readonly reminders?: ReminderService;
+  private readonly preferences?: PreferenceStore;
   private unsubscribeReminders: (() => void) | null = null;
   private readonly emit: (message: ServerMessage) => void;
 
@@ -154,7 +158,8 @@ export class AssistantSession {
       "stt" in options ||
       "tts" in options ||
       "defaultVoice" in options ||
-      "reminders" in options;
+      "reminders" in options ||
+      "preferences" in options;
 
     const opts = isOptionsObject
       ? (options as AssistantSessionOptions)
@@ -169,7 +174,12 @@ export class AssistantSession {
     this.stt = opts.stt;
     this.tts = opts.tts;
     this.reminders = opts.reminders;
-    this.voice = opts.defaultVoice ?? DEFAULT_KIKI_VOICE;
+    this.preferences = opts.preferences;
+    const savedVoice = this.preferences?.load().voice;
+    this.voice =
+      KIKI_VOICES.find((v) => v.id === savedVoice)?.id ??
+      opts.defaultVoice ??
+      DEFAULT_KIKI_VOICE;
   }
 
   /** Modo de personalidade atualmente ativo na Kiki. */
@@ -206,6 +216,7 @@ export class AssistantSession {
             standbyTimeoutMs: this.config.standbyTimeoutMs,
           },
         });
+        this.restoreVolume(message.deviceId);
         this.unsubscribeReminders?.();
         this.unsubscribeReminders =
           this.reminders?.subscribe({
@@ -302,6 +313,22 @@ export class AssistantSession {
       case "light_command_result":
         return;
     }
+  }
+
+  private restoreVolume(deviceId: string): void {
+    const saved = this.preferences?.load().volumes?.[deviceId];
+    if (saved === undefined || saved === this.volumePercent) return;
+    this.volumePercent = saved;
+    this.emit({ type: "set_volume", volumePercent: saved });
+  }
+
+  private saveVolume(volumePercent: number): void {
+    if (!this.preferences || !this.deviceId) return;
+    const saved = this.preferences.load();
+    this.preferences.save({
+      ...saved,
+      volumes: { ...saved.volumes, [this.deviceId]: volumePercent },
+    });
   }
 
   // ==========================================================================
@@ -461,6 +488,7 @@ export class AssistantSession {
           }
           this.volumePercent = volumePercent;
           this.emit({ type: "set_volume", volumePercent });
+          this.saveVolume(volumePercent);
         },
         confirmation: this.confirmation,
         preferredAiProvider: this.aiProviderPreference,
@@ -521,6 +549,7 @@ export class AssistantSession {
             };
           }
           this.voice = matched.id;
+          this.preferences?.save({ ...this.preferences.load(), voice: matched.id });
           return {
             ok: true,
             voice: matched.id,

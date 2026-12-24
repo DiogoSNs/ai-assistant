@@ -52,6 +52,7 @@ import {
   SqliteGoogleTokenStore,
   SqliteKvStore,
   SqliteLightStateStore,
+  SqlitePreferenceStore,
   SqliteMochiGifStore,
   SqliteNoteStore,
   SqliteReminderStore,
@@ -353,6 +354,7 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       tts: bundle.tts,
       defaultVoice: bundle.defaultVoice,
       reminders: this.reminders,
+      preferences: new SqlitePreferenceStore(this.kv),
     });
 
     server.addEventListener("message", (event) => {

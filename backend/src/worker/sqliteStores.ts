@@ -1,3 +1,4 @@
+import type { PreferenceStore, SessionPreferences } from "../session/preferences.js";
 import type {
   GoogleTokenMap,
   GoogleTokenStore,
@@ -145,6 +146,16 @@ export class SqliteTtsUsageStore implements TtsUsageStore {
   }
   public save(record: TtsUsageRecord): void {
     this.kv.setJson("tts_usage", record);
+  }
+}
+
+export class SqlitePreferenceStore implements PreferenceStore {
+  constructor(private readonly kv: SqliteKvStore) {}
+  public load(): SessionPreferences {
+    return this.kv.getJson<SessionPreferences>("preferences") ?? {};
+  }
+  public save(preferences: SessionPreferences): void {
+    this.kv.setJson("preferences", preferences);
   }
 }
 
