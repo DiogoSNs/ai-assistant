@@ -10,10 +10,10 @@ A Kiki é uma assistente de voz que mora em uma tela redonda. Ela atende pelo no
 
 ## Expressões
 
-São 23 rostos desenhados por código, sem imagens prontas. Cada traço é movido por molas simuladas, então uma emoção se transforma na outra em vez de simplesmente trocar.
+São 24 rostos desenhados por código, sem imagens prontas. Cada traço é movido por molas simuladas, então uma emoção se transforma na outra em vez de simplesmente trocar.
 
 <p align="center">
-  <img src="docs/images/expressoes.png" width="860" alt="As 23 expressões da Kiki, entre elas feliz, apaixonada, confusa, chorando, furiosa e dormindo" />
+  <img src="docs/images/expressoes.png" width="860" alt="As 24 expressões da Kiki, entre elas feliz, apaixonada, confusa, chorando, furiosa e dormindo" />
 </p>
 
 ## Reações ao toque
@@ -29,7 +29,7 @@ Ela percebe como está sendo tratada. O círculo azul mostra o dedo ou o mouse.
   <tr>
     <td align="center" valign="top"><b>Carinho</b><br />Primeiro ela só curte. Se continuar, se apaixona.</td>
     <td align="center" valign="top"><b>Cutucadas</b><br />Fica brava, depois furiosa, e acaba chorando. Um carinho acalma.</td>
-    <td align="center" valign="top"><b>Sacudida</b><br />Vale balançar o celular ou o mouse.</td>
+    <td align="center" valign="top"><b>Sacudida</b><br />Vale chacoalhar o celular ou esfregar bem rápido.</td>
   </tr>
 </table>
 
@@ -50,10 +50,16 @@ Ela percebe como está sendo tratada. O círculo azul mostra o dedo ou o mouse.
   </tr>
 </table>
 
-<p align="center">
-  <img src="docs/images/sono.gif" width="190" alt="Sem companhia, ela cansa, boceja e dorme" /><br />
-  <b>Sem ninguém por perto</b>, ela cansa, boceja e pega no sono.
-</p>
+<table align="center">
+  <tr>
+    <td align="center" width="50%"><img src="docs/images/revirar.gif" width="190" alt="Ela revira os olhos por baixo da pálpebra, com a boca reta" /></td>
+    <td align="center" width="50%"><img src="docs/images/sono.gif" width="190" alt="Ela cansa, boceja e dorme" /></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><b>Pergunta repetida ou piada ruim</b><br />Ela revira os olhos.</td>
+    <td align="center" valign="top"><b>Ninguém por perto</b><br />Ela cansa, boceja e pega no sono.</td>
+  </tr>
+</table>
 
 ## No celular e no PC
 
