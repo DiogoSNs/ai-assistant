@@ -7,6 +7,9 @@ import { dirname, resolve } from "node:path";
 
 export type SmartDeviceKind = "light" | "switch" | "climate" | "media_player";
 
+/** De onde vêm os aparelhos: Home Assistant, simulador ou a luz real acionada pelo celular. */
+export type SmartHomeMode = "home-assistant" | "virtual-home" | "phone-light";
+
 export interface SmartDevice {
   id: string;
   name: string;
@@ -27,7 +30,7 @@ export interface SmartDevice {
 }
 
 export interface SmartHomeSnapshot {
-  provider: "home-assistant" | "virtual-home";
+  provider: SmartHomeMode;
   connected: boolean;
   devices: SmartDevice[];
   scenes: string[];
@@ -46,12 +49,12 @@ export interface DeviceControlInput {
 }
 
 export interface DeviceControlResult {
-  provider: "home-assistant" | "virtual-home";
+  provider: SmartHomeMode;
   affected: SmartDevice[];
 }
 
 export interface SmartHomeProvider {
-  readonly mode: "home-assistant" | "virtual-home";
+  readonly mode: SmartHomeMode;
   listDevices(signal?: AbortSignal): Promise<SmartDevice[]>;
   getSnapshot(signal?: AbortSignal): Promise<SmartHomeSnapshot>;
   controlDevice(
@@ -1067,7 +1070,7 @@ export interface AndroidBridgeWebhookOptions {
  * do Smart Life via Bluetooth) sem bloquear o fluxo principal.
  */
 export class WebhookBridgeSmartHomeProvider implements SmartHomeProvider {
-  public readonly mode: "home-assistant" | "virtual-home";
+  public readonly mode: SmartHomeMode;
   private readonly inner: SmartHomeProvider;
   private readonly webhookUrl: string;
   private readonly fetchImpl: typeof fetch;

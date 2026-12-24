@@ -99,9 +99,11 @@ export function createSelfConfigTools(
           smartHome: {
             available: Boolean(deps.smartHome),
             mode: deps.smartHome?.mode ?? "desligado",
-            capabilities: deps.smartHome
-              ? ["ligar/desligar luzes e dispositivos", "brilho e cores", "cenas prontas (dormir, foco, relaxar, cinema, festa)"]
-              : [],
+            capabilities: !deps.smartHome
+              ? []
+              : deps.smartHome.mode === "phone-light"
+                ? ["ligar/desligar a luz do quarto por Bluetooth, com a Kiki aberta no celular (sem brilho nem cor)", "cenas dormir (desliga) e cheguei (liga)"]
+                : ["ligar/desligar luzes e dispositivos", "brilho e cores", "cenas prontas (dormir, foco, relaxar, cinema, festa)"],
           },
           pcControl: {
             available: Boolean(deps.pcControl?.isAvailable()),

@@ -298,6 +298,7 @@ export class AssistantSession {
         return;
 
       case "pc_command_result":
+      case "light_command_result":
         return;
     }
   }

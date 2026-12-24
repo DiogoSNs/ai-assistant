@@ -13,11 +13,11 @@ import { MockLLMProvider } from "./brain/providers/mockProvider.js";
 import { GoogleAuthManager } from "./integrations/googleAuth.js";
 import {
   HomeAssistantProvider,
-  VirtualHomeProvider,
   WebhookBridgeSmartHomeProvider,
   type SmartHomeProvider,
 } from "./integrations/smartHome.js";
 import { SpotifyAuthManager } from "./integrations/spotifyAuth.js";
+import { PhoneLightHomeProvider } from "./integrations/phoneLight.js";
 import {
   ClientMessageSchema,
   type ServerMessage,
@@ -51,14 +51,15 @@ import { DEFAULT_KIKI_VOICE, type STTProvider, type TTSProvider } from "./voice/
 import {
   SqliteGoogleTokenStore,
   SqliteKvStore,
+  SqliteLightStateStore,
   SqliteMochiGifStore,
   SqliteNoteStore,
   SqliteReminderStore,
   SqliteSpotifyTokenStore,
   SqliteTtsUsageStore,
-  SqliteVirtualHomeStore,
   initKikiSqliteSchema,
 } from "./worker/sqliteStores.js";
+import { RemoteLightBridge } from "./worker/remoteLightBridge.js";
 import { RemotePcBridgeProvider } from "./worker/remotePcBridge.js";
 
 // ============================================================================
@@ -104,6 +105,7 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
   private readonly kv: SqliteKvStore;
   private readonly mochiGifs: SqliteMochiGifStore;
   private readonly pcBridge = new RemotePcBridgeProvider();
+  private readonly lightBridge = new RemoteLightBridge();
   private readonly reminders: ReminderService;
   private readonly pinLimiter: PinRateLimiter;
   private bundle: RuntimeBundle | null = null;
@@ -212,7 +214,10 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
     const baseHome: SmartHomeProvider =
       haUrl && haToken
         ? new HomeAssistantProvider({ baseUrl: haUrl, token: haToken })
-        : new VirtualHomeProvider(new SqliteVirtualHomeStore(this.kv));
+        : new PhoneLightHomeProvider(
+            this.lightBridge,
+            new SqliteLightStateStore(this.kv),
+          );
     const smartHome: SmartHomeProvider = env.ANDROID_BRIDGE_WEBHOOK_URL?.trim()
       ? new WebhookBridgeSmartHomeProvider(baseHome, {
           webhookUrl: env.ANDROID_BRIDGE_WEBHOOK_URL.trim(),
@@ -390,9 +395,16 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       if (parsed.data.type === "hello" && parsed.data.capabilities?.pcControl) {
         this.pcBridge.attach(socketId, send);
       }
+      if (parsed.data.type === "hello" && parsed.data.capabilities?.lightControl) {
+        this.lightBridge.attach(socketId, send);
+      }
 
       if (parsed.data.type === "pc_command_result") {
         this.pcBridge.handleResult(parsed.data);
+        return;
+      }
+      if (parsed.data.type === "light_command_result") {
+        this.lightBridge.handleResult(parsed.data);
         return;
       }
 
@@ -401,11 +413,13 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
 
     server.addEventListener("close", () => {
       this.pcBridge.detach(socketId);
+      this.lightBridge.detach(socketId);
       session.dispose();
     });
 
     server.addEventListener("error", () => {
       this.pcBridge.detach(socketId);
+      this.lightBridge.detach(socketId);
       session.dispose();
     });
 

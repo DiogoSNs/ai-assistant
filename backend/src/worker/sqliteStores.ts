@@ -8,6 +8,7 @@ import {
   type MochiGifCatalog,
   type MochiGifStore,
 } from "../integrations/mochiGifs.js";
+import type { LightStateStore } from "../integrations/phoneLight.js";
 import type {
   SmartDevice,
   VirtualHomeStore,
@@ -144,6 +145,17 @@ export class SqliteTtsUsageStore implements TtsUsageStore {
   }
   public save(record: TtsUsageRecord): void {
     this.kv.setJson("tts_usage", record);
+  }
+}
+
+export class SqliteLightStateStore implements LightStateStore {
+  constructor(private readonly kv: SqliteKvStore) {}
+  public load(): boolean | null {
+    const isOn = this.kv.getJson<unknown>("phone_light");
+    return typeof isOn === "boolean" ? isOn : null;
+  }
+  public save(isOn: boolean): void {
+    this.kv.setJson("phone_light", isOn);
   }
 }
 

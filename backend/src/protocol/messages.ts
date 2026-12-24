@@ -128,6 +128,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
         audio: z.boolean().optional(),
         pcControl: z.boolean().optional(),
         alwaysStandby: z.boolean().optional(),
+        /** O app Android consegue acionar a luz do quarto por Bluetooth. */
+        lightControl: z.boolean().optional(),
       })
       .optional(),
   }),
@@ -221,6 +223,14 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     data: z.record(z.string(), z.unknown()).optional(),
     error: z.string().optional(),
   }),
+
+  /** Resposta do app Android: `ok` significa que a lâmpada confirmou o comando. */
+  z.object({
+    type: z.literal("light_command_result"),
+    requestId: z.string().min(1),
+    ok: z.boolean(),
+    error: z.string().optional(),
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -307,6 +317,13 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     requestId: z.string().min(1),
     command: PcBridgeCommandSchema,
     args: z.record(z.string(), z.unknown()).optional(),
+  }),
+
+  /** Pede ao app Android para ligar ou desligar a luz do quarto por Bluetooth. */
+  z.object({
+    type: z.literal("light_command"),
+    requestId: z.string().min(1),
+    on: z.boolean(),
   }),
 
   /** Erro estruturado para evitar quedas silenciosas ou mensagens inválidas. */
