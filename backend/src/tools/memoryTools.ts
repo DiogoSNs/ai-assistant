@@ -76,6 +76,26 @@ function normalize(text: string): string {
     .toLowerCase();
 }
 
+const FILLER_WORDS = new Set(["com", "das", "dos", "meu", "meus", "minha", "minhas", "para", "pra", "por", "que", "qual", "quais", "quando", "sobre", "uma", "nota", "notas", "lembrete", "lembretes"]);
+
+/** Notas que têm o trecho pedido ou, sem nenhuma, as que têm mais palavras dele. */
+function searchNotes(notes: StoredNote[], query: string): { found: StoredNote[]; exact: boolean } {
+  const phrase = normalize(query);
+  const withPhrase = notes.filter((n) => normalize(n.content).includes(phrase));
+  if (withPhrase.length > 0) return { found: withPhrase, exact: true };
+
+  const words = (phrase.match(/[a-z0-9]{3,}/g) ?? []).filter((w) => !FILLER_WORDS.has(w));
+  const scored = notes.map((note) => {
+    const content = normalize(note.content);
+    return { note, score: words.filter((w) => content.includes(w)).length };
+  });
+  const best = Math.max(0, ...scored.map((s) => s.score));
+  return {
+    found: best > 0 ? scored.filter((s) => s.score === best).map((s) => s.note) : [],
+    exact: best > 0 && best === words.length,
+  };
+}
+
 /**
  * Cria as 3 ferramentas de Memória Longa da Kiki:
  * - `remember_note`: guarda fatos/lembretes importantes entre dias;
@@ -164,13 +184,19 @@ export function createLongTermMemoryTools(
       if (args.category) {
         notes = notes.filter((n) => n.category === args.category);
       }
-      if (args.query) {
-        const q = normalize(args.query);
-        notes = notes.filter((n) => normalize(n.content).includes(q));
+      let noMatch = false;
+      if (args.query && notes.length > 0) {
+        const { found } = searchNotes(notes, args.query);
+        // A nota pode dizer a mesma coisa com outras palavras: quem decide é a IA, lendo as recentes
+        noMatch = found.length === 0;
+        if (!noMatch) notes = found;
       }
 
       return JSON.stringify({
         count: notes.length,
+        ...(noMatch
+          ? { aviso: "Nenhuma nota tem essas palavras. Estas são as mais recentes: use só se alguma responder à pergunta." }
+          : {}),
         notes: notes.slice(-15).map((n) => ({
           id: n.id,
           category: n.category,
@@ -184,7 +210,7 @@ export function createLongTermMemoryTools(
   const forgetTool: ToolDefinition<z.infer<typeof ForgetArgsSchema>> = {
     name: "forget_note",
     description:
-      "Apaga um lembrete salvo anteriormente na memória de longo prazo da Kiki usando o ID ou uma palavra-chave.",
+      "Apaga um lembrete salvo anteriormente na memória de longo prazo da Kiki usando o ID ou uma palavra-chave. Apaga um por vez: se mais de um combinar, devolve a lista para você perguntar qual.",
     jsonSchema: {
       type: "object",
       properties: {
@@ -199,20 +225,26 @@ export function createLongTermMemoryTools(
 
     async execute(args) {
       const notes = store.load();
-      const q = normalize(args.query);
-      const toRemove = notes.filter(
-        (n) => n.id === args.query || normalize(n.content).includes(q),
-      );
-      const remaining = notes.filter(
-        (n) => n.id !== args.query && !normalize(n.content).includes(q),
-      );
-      if (toRemove.length > 0) {
-        store.save(remaining);
+      const byId = notes.filter((n) => n.id === args.query);
+      const { found, exact } = searchNotes(notes, args.query);
+      const matches = byId.length > 0 ? byId : found;
+      const [target] = matches;
+      if (!target) return JSON.stringify({ removed: 0, remaining: notes.length });
+
+      // "Esquece a nota da prova" com três provas anotadas não pode apagar as três
+      if (matches.length > 1 || (byId.length === 0 && !exact)) {
+        return JSON.stringify({
+          removed: 0,
+          perguntar: "Nada foi apagado. Pergunte qual destas é e chame de novo com o id.",
+          candidates: matches.slice(0, 10).map((n) => ({ id: n.id, content: n.content })),
+        });
       }
 
+      const remaining = notes.filter((n) => n !== target);
+      store.save(remaining);
       return JSON.stringify({
-        removed: toRemove.length,
-        removedItems: toRemove.map((n) => n.content),
+        removed: 1,
+        removedItems: [target.content],
         remaining: remaining.length,
       });
     },

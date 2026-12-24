@@ -572,4 +572,29 @@ describe("Memória de Longo Prazo da Kiki (remember / recall / forget)", () => {
     expect(forgotten.removed).toBe(1);
     expect(forgotten.remaining).toBe(1);
   });
+
+  it("acha a nota com outras palavras e nunca apaga várias de uma vez", async () => {
+    const store = createMemoryNoteStore();
+    const [remember, recall, forget] = createLongTermMemoryTools(store);
+    for (const content of ["Prova de redes dia 12", "Prova de cálculo dia 15", "Senha do portão é azul"]) {
+      await remember.execute({ content, category: "geral" }, ctx);
+    }
+    const run = async (json: Promise<string>) => JSON.parse(await json);
+
+    const byWords = await run(recall.execute({ query: "quando é a minha prova de redes" }, ctx));
+    expect(byWords.notes[0].content).toBe("Prova de redes dia 12");
+    expect(byWords.count).toBe(1);
+
+    const noMatch = await run(recall.execute({ query: "churrasco" }, ctx));
+    expect(noMatch.aviso).toBeTruthy();
+    expect(noMatch.count).toBe(3);
+
+    const unsure = await run(forget.execute({ query: "prova" }, ctx));
+    expect(unsure.removed).toBe(0);
+    expect(unsure.candidates).toHaveLength(2);
+    expect((await run(forget.execute({ query: "prova de física" }, ctx))).removed).toBe(0);
+    expect(store.load()).toHaveLength(3);
+    expect((await run(forget.execute({ query: unsure.candidates[1].id }, ctx))).removed).toBe(1);
+    expect(store.load().map((n) => n.content)).not.toContain("Prova de cálculo dia 15");
+  });
 });
