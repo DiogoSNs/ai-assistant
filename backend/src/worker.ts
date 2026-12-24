@@ -8,10 +8,8 @@ import {
   UserProfileSchema,
   type UserProfile,
 } from "./brain/memory.js";
-import { GeminiProvider } from "./brain/providers/geminiProvider.js";
-import { GroqProvider } from "./brain/providers/groqProvider.js";
+import { createProviderChain } from "./brain/providers/chain.js";
 import { MockLLMProvider } from "./brain/providers/mockProvider.js";
-import type { LLMProvider } from "./brain/types.js";
 import { GoogleAuthManager } from "./integrations/googleAuth.js";
 import {
   HomeAssistantProvider,
@@ -151,24 +149,13 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
   private buildRuntime(origin: string): RuntimeBundle {
     const env = this.env;
 
-    // 1. Provedores de IA (Groq -> Gemini -> Mock)
-    const providers: LLMProvider[] = [];
-    if (env.GROQ_API_KEY?.trim()) {
-      providers.push(
-        new GroqProvider({
-          apiKey: env.GROQ_API_KEY.trim(),
-          model: env.GROQ_MODEL?.trim() || undefined,
-        }),
-      );
-    }
-    if (env.GEMINI_API_KEY?.trim()) {
-      providers.push(
-        new GeminiProvider({
-          apiKey: env.GEMINI_API_KEY.trim(),
-          model: env.GEMINI_MODEL?.trim() || undefined,
-        }),
-      );
-    }
+    // 1. Provedores de IA (Groq -> Gemini -> modelos de reserva; Mock se não houver chave)
+    const providers = createProviderChain({
+      groqApiKey: env.GROQ_API_KEY,
+      groqModel: env.GROQ_MODEL,
+      geminiApiKey: env.GEMINI_API_KEY,
+      geminiModel: env.GEMINI_MODEL,
+    });
     if (providers.length === 0) {
       providers.push(new MockLLMProvider());
     }

@@ -6,10 +6,8 @@ import {
   UserProfileSchema,
   type UserProfile,
 } from "../brain/memory.js";
-import { GeminiProvider } from "../brain/providers/geminiProvider.js";
-import { GroqProvider } from "../brain/providers/groqProvider.js";
+import { createProviderChain } from "../brain/providers/chain.js";
 import { MockLLMProvider } from "../brain/providers/mockProvider.js";
-import type { LLMProvider } from "../brain/types.js";
 import { GoogleAuthManager } from "../integrations/googleAuth.js";
 import {
   WindowsPcControlProvider,
@@ -96,29 +94,13 @@ export function createRouterFromEnv(env: NodeJS.ProcessEnv = process.env): {
 } {
   const timeoutMs =
     readPositiveNumber(env.LLM_TIMEOUT_MS, "LLM_TIMEOUT_MS") ?? 10_000;
-  const primary = (env.LLM_PRIMARY_PROVIDER ?? "groq").toLowerCase();
-
-  const groqKey = env.GROQ_API_KEY?.trim();
-  const geminiKey = env.GEMINI_API_KEY?.trim();
-
-  const groq: LLMProvider | null = groqKey
-    ? new GroqProvider({
-        apiKey: groqKey,
-        model: env.GROQ_MODEL?.trim() || undefined,
-      })
-    : null;
-
-  const gemini: LLMProvider | null = geminiKey
-    ? new GeminiProvider({
-        apiKey: geminiKey,
-        model: env.GEMINI_MODEL?.trim() || undefined,
-      })
-    : null;
-
-  const ordered: LLMProvider[] =
-    primary === "gemini"
-      ? [gemini, groq].filter((p): p is LLMProvider => p !== null)
-      : [groq, gemini].filter((p): p is LLMProvider => p !== null);
+  const ordered = createProviderChain({
+    groqApiKey: env.GROQ_API_KEY,
+    groqModel: env.GROQ_MODEL,
+    geminiApiKey: env.GEMINI_API_KEY,
+    geminiModel: env.GEMINI_MODEL,
+    primary: env.LLM_PRIMARY_PROVIDER?.trim().toLowerCase() === "gemini" ? "gemini" : "groq",
+  });
 
   if (ordered.length === 0) {
     console.warn(

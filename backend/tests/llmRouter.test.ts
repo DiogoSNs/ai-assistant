@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AllProvidersFailedError, LLMRouter } from "../src/brain/llmRouter.js";
+import { createProviderChain } from "../src/brain/providers/chain.js";
 import {
   ProviderHttpError,
   type LLMProvider,
@@ -73,5 +74,21 @@ describe("LLMRouter sem cota ou instável", () => {
     );
     expect(groq.retryAfterMs).toBe(2_455_000);
     expect(gemini.retryAfterMs).toBe(37_000);
+  });
+
+  it("deixa os modelos de reserva por último, sem repetir", () => {
+    const models = (primary: "groq" | "gemini", groqModel?: string) =>
+      createProviderChain({ groqApiKey: "a", geminiApiKey: "b", groqModel, primary }).map(
+        (p) => p.model,
+      );
+    expect(models("groq")).toEqual([
+      "openai/gpt-oss-120b",
+      "gemini-3.5-flash-lite",
+      "openai/gpt-oss-20b",
+      "gemini-3.1-flash-lite",
+    ]);
+    expect(models("gemini")[0]).toBe("gemini-3.5-flash-lite");
+    expect(models("groq", "openai/gpt-oss-20b")).toHaveLength(3);
+    expect(createProviderChain({})).toEqual([]);
   });
 });
