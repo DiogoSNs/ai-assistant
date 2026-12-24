@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
-import { PNG_ICON_PATHS, registerRoutes } from "./app.js";
+import { PNG_ICON_PATHS, registerRoutes, renderOAuthResultPage } from "./app.js";
 import { BrainService } from "./brain/brainService.js";
 import { LLMRouter } from "./brain/llmRouter.js";
 import {
@@ -456,6 +456,29 @@ const PROTECTED_ASSET_PATHS = new Set([
   "/voice.html",
 ]);
 
+/**
+ * Volta do login do Google e do Spotify. No celular o login abre no navegador, que não tem o
+ * PIN do app. Pode passar sem ele porque o `state` da URL é assinado e só sai de quem já entrou.
+ */
+const OAUTH_CALLBACK_PATHS = new Set([
+  "/auth/google/callback",
+  "/auth/spotify/callback",
+]);
+
+/** Quem voltou sem PIN não está no app: em vez de abrir a Kiki ali, avisa que deu certo. */
+function finishOAuthOutsideKiki(response: Response): Response {
+  if (response.status !== 302) return response;
+  return new Response(
+    renderOAuthResultPage({
+      ok: true,
+      title: "Conta conectada",
+      badge: "Tudo certo",
+      detail: "Pode fechar esta página e voltar para o app da Kiki.",
+    }),
+    { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+  );
+}
+
 export default {
   async fetch(request: Request, env: WorkerSecretsEnv): Promise<Response> {
     try {
@@ -557,6 +580,9 @@ export default {
           client,
         );
         if (!check.ok) {
+          if (request.method === "GET" && OAUTH_CALLBACK_PATHS.has(path)) {
+            return finishOAuthOutsideKiki(await stub.fetch(request));
+          }
           if (
             request.method === "GET" &&
             (path === "/" || path === "/voice" || path === "/voice.html")

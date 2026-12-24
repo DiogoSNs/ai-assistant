@@ -751,7 +751,7 @@ export function registerRoutes(
   return app;
 }
 
-function renderOAuthResultPage(opts: {
+export function renderOAuthResultPage(opts: {
   ok: boolean;
   title: string;
   badge: string;
