@@ -1,5 +1,6 @@
 import type { LLMToolCall, LLMToolSpec } from "../../tools/types.js";
 import {
+  ProviderHttpError,
   parseBrainReplyJson,
   type ChatMessage,
   type LLMProvider,
@@ -117,15 +118,12 @@ export class GroqProvider implements LLMProvider {
       ) {
         response = await callGroq(buildPayload(false, false));
       } else {
-        throw new Error(`Groq API erro 400: ${firstErr.slice(0, 200)}`);
+        throw new ProviderHttpError(`Groq API erro 400: ${firstErr.slice(0, 300)}`, 400);
       }
     }
 
     if (!response.ok) {
-      const errorText = await response.text().catch(() => "");
-      throw new Error(
-        `Groq API erro ${response.status}: ${errorText.slice(0, 200)}`,
-      );
+      throw await ProviderHttpError.from("Groq API", response);
     }
 
     const data = (await response.json()) as {

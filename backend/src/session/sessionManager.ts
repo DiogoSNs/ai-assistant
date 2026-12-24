@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { BrainService } from "../brain/brainService.js";
-import { LLMRouter } from "../brain/llmRouter.js";
+import { AllProvidersFailedError, LLMRouter } from "../brain/llmRouter.js";
 import { MockLLMProvider } from "../brain/providers/mockProvider.js";
 import {
   PROTOCOL_VERSION,
@@ -575,6 +575,11 @@ export class AssistantSession {
       if (this.isTurnStale(turnId) || controller.signal.aborted) return;
       const message =
         err instanceof Error ? err.message : "Falha inesperada ao consultar a IA.";
+      // O usuário vê a frase simples; o motivo de cada IA fica no registro do servidor
+      console.error(
+        "[brain]",
+        err instanceof AllProvidersFailedError ? err.details : message,
+      );
 
       this.transition("error", "confused", undefined, false, "llm_error");
       this.emit({

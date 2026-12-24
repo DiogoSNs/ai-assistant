@@ -93,3 +93,31 @@ export function parseBrainReplyJson(
     mood: fallbackMood,
   };
 }
+
+/** Erro HTTP de um provedor de IA, com o tempo de espera quando a cota acabou (429). */
+export class ProviderHttpError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly retryAfterMs?: number,
+  ) {
+    super(message);
+    this.name = "ProviderHttpError";
+  }
+
+  /** Lê o corpo de uma resposta com erro. A Groq informa a espera no cabeçalho; a Gemini, no texto. */
+  public static async from(
+    label: string,
+    response: Response,
+  ): Promise<ProviderHttpError> {
+    const body = await response.text().catch(() => "");
+    const seconds =
+      Number(response.headers.get("retry-after")) ||
+      Number(/"retryDelay":\s*"([\d.]+)s"/.exec(body)?.[1]);
+    return new ProviderHttpError(
+      `${label} erro ${response.status}: ${body.slice(0, 300)}`,
+      response.status,
+      seconds > 0 ? seconds * 1000 : undefined,
+    );
+  }
+}

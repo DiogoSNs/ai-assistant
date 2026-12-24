@@ -1,5 +1,6 @@
 import type { LLMToolCall, LLMToolSpec } from "../../tools/types.js";
 import {
+  ProviderHttpError,
   parseBrainReplyJson,
   type ChatMessage,
   type LLMProvider,
@@ -162,10 +163,7 @@ export class GeminiProvider implements LLMProvider {
     });
 
     if (!response.ok) {
-      const errorText = await response.text().catch(() => "");
-      throw new Error(
-        `Gemini API erro ${response.status}: ${errorText.slice(0, 200)}`,
-      );
+      throw await ProviderHttpError.from("Gemini API", response);
     }
 
     const data = (await response.json()) as {
