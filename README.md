@@ -80,7 +80,8 @@ No Windows, é uma janela redonda que flutua sobre os outros programas e se abre
 | Área | O que dá para pedir |
 | :--- | :--- |
 | **Conversa** | Cinco modos de personalidade, memória do que foi dito e de fatos que o usuário pede para guardar |
-| **Dia a dia** | Lembretes, previsão do tempo, busca na web, piadas |
+| **Voz do dono** | Diferencia o dono das visitas ou, no modo segurança, só responde a ele. Sai com a voz dele ou com o PIN |
+| **Dia a dia** | Lembretes (criar, consultar e cancelar), previsão do tempo, busca na web, piadas |
 | **Google** | Agenda, tarefas e leitura do Gmail, em mais de uma conta |
 | **Spotify** | Busca, playlists, volume e escolha do aparelho em que a música toca |
 | **Computador** | Volume, mídia e aplicativos. Desligar, bloquear ou fechar algo pede confirmação |

@@ -46,6 +46,8 @@ Todas as mensagens JSON devem conter `type`.
 | `user_text` | `text: string`, `speaker?: "owner" \| "other" \| "unsure"` | Envia entrada textual (usado nos testes, CLI, fallback ou frase completa capturada com wake word). Sem `speaker`, presume o dono. |
 | `user_audio` | `audioBase64: string`, `mimeType: string`, `voiceCheck?: number` | Envia áudio gravado da fala do usuário para transcrição STT no backend. Com `voiceCheck`, o servidor espera a mensagem `speaker` de mesmo número por até 1,5 s depois da transcrição. |
 | `speaker` | `voiceCheck: number`, `who: "owner" \| "other" \| "unsure"` | Resultado da conferência de voz feita no aparelho. Só com `owner` a Kiki usa o apelido do dono. |
+| `voice_id_status` | `taught: boolean` | Diz se o aparelho já conhece a voz do dono. Sem isso, o modo segurança não pode ser ligado. |
+| `set_voice_mode` | `mode: "off" \| "recognize" \| "owner_only"`, `pin?: string` | Troca o uso da voz neste aparelho. Sair de `owner_only` exige o PIN. A resposta é `voice_mode`. |
 | `playback_end` | — | Notifica que o áudio da resposta terminou de tocar, iniciando a janela real de 5s em `listening`. |
 | `set_voice` | `voice: string` | Altera a voz TTS ativa da sessão em tempo real. |
 | `set_location` | `latitude: number`, `longitude: number`, `city?: string` | Atualiza a localização atual da sessão para previsão do tempo e contexto local. |
@@ -58,7 +60,7 @@ Todas as mensagens JSON devem conter `type`.
 
 | `type` | Campos | Significado |
 | :--- | :--- | :--- |
-| `welcome` | `sessionId`, `protocolVersion`, `state`, `mood`, `voice`, `availableVoices`, `config: { followUpWindowMs, standbyTimeoutMs }` | Confirma handshake e informa tempos e vozes da sessão. |
+| `welcome` | `sessionId`, `protocolVersion`, `state`, `mood`, `voice`, `availableVoices`, `voiceMode`, `config: { followUpWindowMs, standbyTimeoutMs }` | Confirma handshake e informa tempos e vozes da sessão. |
 | `pong` | `ts?: number`, `serverTs: number` | Resposta ao `ping`. |
 | `state` | `state`, `mood`, `mode?`, `modeLocked?`, `activity?`, `followUp?: boolean`, `reason?` | Notifica mudança de estado, humor, modo ou atividade da carinha. |
 | `transcript` | `text: string` | Retorna a transcrição STT do áudio enviado pelo usuário. |
@@ -66,6 +68,7 @@ Todas as mensagens JSON devem conter `type`.
 | `assistant_audio` | `audioBase64: string`, `mimeType: string`, `voice: string` | Áudio sintetizado (TTS) da resposta para reprodução no dispositivo. |
 | `light_command` | `requestId: string`, `on: boolean` | Pede ao cliente com `lightControl` para ligar ou desligar a luz do quarto por Bluetooth. |
 | `ui_config` | `frameMode?`, `visualMode?`, `subtitles?: boolean`, `talkButton?: boolean` | Muda a aparência a pedido do usuário. `talkButton` mostra ou esconde o botão de microfone do celular. |
+| `voice_mode` | `mode: "off" \| "recognize" \| "owner_only"`, `error?: string` | Uso da voz neste aparelho depois de uma troca. Com `error`, a troca não valeu (PIN errado, voz ainda não ensinada). |
 | `error` | `code: string`, `message: string` | Erro estruturado (ex.: `INVALID_MESSAGE`, `INVALID_TRANSITION`, `STT_ERROR`, `TTS_ERROR`). |
 
 ---
