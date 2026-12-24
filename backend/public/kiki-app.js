@@ -192,6 +192,14 @@
   const SpeechRecognitionAPI = androidApp
     ? undefined
     : window.SpeechRecognition || window.webkitSpeechRecognition;
+  // O app oferece `setLight` quando sabe acionar a luz do quarto por Bluetooth
+  const phoneLight =
+    androidApp && typeof window.KikiAndroid?.setLight === "function" ? window.KikiAndroid : null;
+  /** O app chama com `error` vazio quando a lâmpada confirmou, ou com o motivo da falha. */
+  function sendLightResult(requestId, error) {
+    sendWs({ type: "light_command_result", requestId, ok: !error, ...(error ? { error } : {}) });
+  }
+  if (phoneLight) window.kikiLightResult = sendLightResult;
   // Sem como ouvir "Kiki", a tela mostra um botão para falar
   const needsTalkButton = !desktopApi && !SpeechRecognitionAPI;
   let passiveRecognition = null;
@@ -1724,6 +1732,12 @@
       if (isRealHa) {
         setConnBadge(badgeHome, "ok", "Online");
         lblHomeMini.textContent = `Home Assistant • ${count} dispositivos`;
+      } else if (sh.smartHome?.provider === "phone-light") {
+        const online = sh.smartHome.connected;
+        setConnBadge(badgeHome, online ? "ok" : "", online ? "Online" : "Off");
+        lblHomeMini.textContent = online
+          ? "Luz do quarto pelo celular"
+          : "Abra a Kiki no celular para usar a luz";
       } else {
         setConnBadge(badgeHome, "info", "Simulador");
         lblHomeMini.textContent = `${count} dispositivos virtuais`;
@@ -1818,6 +1832,7 @@
         capabilities: {
           audio: true,
           ...(desktopApi ? { pcControl: true, alwaysStandby: true } : {}),
+          ...(phoneLight ? { lightControl: true } : {}),
         },
       });
     };
@@ -1990,6 +2005,11 @@
               error: "Ponte de controle PC não ativa neste cliente.",
             });
           }
+          break;
+
+        case "light_command":
+          if (phoneLight) phoneLight.setLight(msg.requestId, msg.on);
+          else sendLightResult(msg.requestId, "Este aparelho não alcança a luz do quarto.");
           break;
 
         case "error":
