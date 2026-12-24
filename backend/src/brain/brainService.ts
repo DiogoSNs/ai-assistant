@@ -50,6 +50,11 @@ export interface RespondRuntimeOptions {
   onActivity?: (activity: AssistantActivity, toolName: string) => void;
   /** Callback para agendar timers/lembretes na sessão ativa. */
   scheduleTimer?: (delayMs: number, label: string) => void;
+  /** Consulta e cancelamento de lembretes. */
+  reminders?: {
+    list: () => Array<{ id: string; label: string; dueAt: number }>;
+    cancel: (id: string) => void;
+  };
   /** Volume atual da voz da Kiki (0-100). */
   currentVolumePercent?: number;
   /** Volume anterior da voz da Kiki antes da última mudança. */
@@ -306,6 +311,7 @@ export class BrainService {
                   defaultCity: defaultCity || undefined,
                   timeZone: this.timeZone,
                   scheduleTimer: runtime.scheduleTimer,
+                  reminders: runtime.reminders,
                   currentVolumePercent: runtime.currentVolumePercent,
                   previousVolumePercent: runtime.previousVolumePercent,
                   setAssistantVolume: runtime.setAssistantVolume,

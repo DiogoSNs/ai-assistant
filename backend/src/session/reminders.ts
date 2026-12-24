@@ -67,10 +67,14 @@ export type ReminderWakeup = (dueAt: number | null) => void;
 
 /** Acima deste atraso o aviso reconhece que chegou tarde. */
 const LATE_THRESHOLD_MS = 15_000;
+/** Os aparelhos mandam um sinal a cada 30 s: calado por mais que isso, avisa os outros. */
+const UNANSWERED_AFTER_MS = 90_000;
 
 export class ReminderService {
   private reminders: Reminder[];
   private readonly subscribers = new Set<ReminderSubscriber>();
+  /** Entregues, à espera de o aparelho dar sinal de vida. */
+  private readonly sent = new Map<string, { targets: Set<ReminderSubscriber>; at: number }>();
   private readonly setWakeup: ReminderWakeup;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -94,29 +98,89 @@ export class ReminderService {
     this.rearm();
   }
 
+  /** O que ainda não tocou, do mais próximo ao mais distante. */
+  public list(): Reminder[] {
+    const now = Date.now();
+    return this.reminders.filter((r) => r.dueAt > now).sort((a, b) => a.dueAt - b.dueAt);
+  }
+
+  public cancel(id: string): void {
+    this.reminders = this.reminders.filter((r) => r.id !== id);
+    this.store.save(this.reminders);
+    this.rearm();
+  }
+
   /** Conecta um aparelho e já entrega o que venceu enquanto ninguém ouvia. */
   public subscribe(subscriber: ReminderSubscriber): () => void {
+    // O aparelho voltou: o que foi para a conexão antiga e não teve resposta se perdeu
+    for (const old of [...this.subscribers]) {
+      if (old.deviceId !== undefined && old.deviceId === subscriber.deviceId) this.forget(old);
+    }
     this.subscribers.add(subscriber);
     this.flushDue();
     return () => {
+      const lostSomething = this.forget(subscriber);
       this.subscribers.delete(subscriber);
+      if (lostSomething) this.flushDue();
     };
+  }
+
+  /**
+   * O aparelho deu sinal de vida. O Wi-Fi pode cair sem a conexão perceber, então só depois
+   * disso o lembrete enviado a ele é apagado.
+   */
+  public confirm(subscriber: ReminderSubscriber): void {
+    if (this.sent.size === 0) return;
+    const now = Date.now();
+    const received = new Set<string>();
+    const unanswered: Reminder[] = [];
+    for (const [id, delivery] of this.sent) {
+      if (delivery.targets.has(subscriber)) {
+        received.add(id);
+        this.sent.delete(id);
+      } else if (now - delivery.at > UNANSWERED_AFTER_MS) {
+        const reminder = this.reminders.find((r) => r.id === id);
+        if (!reminder) continue;
+        delivery.targets.add(subscriber);
+        unanswered.push(reminder);
+      }
+    }
+    if (received.size > 0) {
+      this.reminders = this.reminders.filter((r) => !received.has(r.id));
+      this.store.save(this.reminders);
+    }
+    if (unanswered.length > 0) subscriber.deliver(unanswered.map((r) => r.label), true);
+  }
+
+  /** O aviso foi atropelado por outra fala antes de tocar: avisa de novo. */
+  public redeliver(subscriber: ReminderSubscriber): void {
+    if (this.forget(subscriber)) this.flushDue();
+  }
+
+  /** Esquece as entregas sem resposta deste aparelho. Verdadeiro se algum lembrete voltou à fila. */
+  private forget(subscriber: ReminderSubscriber): boolean {
+    let requeued = false;
+    for (const [id, { targets }] of this.sent) {
+      if (!targets.delete(subscriber) || targets.size > 0) continue;
+      this.sent.delete(id);
+      requeued = true;
+    }
+    return requeued;
   }
 
   /** Entrega os lembretes vencidos. Sem ninguém conectado, eles continuam guardados. */
   public flushDue(): void {
     const now = Date.now();
-    const due = this.reminders.filter((r) => r.dueAt <= now);
+    const due = this.reminders.filter((r) => r.dueAt <= now && !this.sent.has(r.id));
 
     if (due.length > 0 && this.subscribers.size > 0) {
-      this.reminders = this.reminders.filter((r) => r.dueAt > now);
-      this.store.save(this.reminders);
-
       const perSubscriber = new Map<ReminderSubscriber, Reminder[]>();
       for (const reminder of due) {
         const all = [...this.subscribers];
         const owners = all.filter((s) => s.deviceId === reminder.deviceId);
-        for (const target of owners.length > 0 ? owners : all) {
+        const targets = new Set(owners.length > 0 ? owners : all);
+        this.sent.set(reminder.id, { targets, at: now });
+        for (const target of targets) {
           const list = perSubscriber.get(target) ?? [];
           list.push(reminder);
           perSubscriber.set(target, list);

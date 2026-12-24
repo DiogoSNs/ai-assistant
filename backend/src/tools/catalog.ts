@@ -9,6 +9,7 @@ import { createGoogleTasksTools } from "./google/tasksTools.js";
 import { createJokeTool } from "./jokeTool.js";
 import { createLongTermMemoryTools } from "./memoryTools.js";
 import { createPcControlTool } from "./pcTools.js";
+import { reminderTool } from "./reminderTool.js";
 import { ToolRegistry } from "./registry.js";
 import { createSelfConfigTools } from "./selfConfigTools.js";
 import { createSmartHomeTools } from "./smartHomeTools.js";
@@ -51,6 +52,7 @@ export function createToolCatalog(options: ToolCatalogOptions): ToolRegistry {
   );
   if (tavilyApiKey) tools.register(createJokeTool(tavilyApiKey));
   tools.register(timerTool);
+  tools.register(reminderTool);
   tools.register(assistantVolumeTool);
 
   // Memória de longo prazo ("Kiki, lembra que...")

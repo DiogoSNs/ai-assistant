@@ -225,6 +225,10 @@ export class AssistantSession {
 
   /** Ponto único de entrada para todas as mensagens validadas pelo Zod. */
   public async handleMessage(message: ClientMessage): Promise<void> {
+    if (message.type === "playback_end" || message.type === "interrupt") this.markAlertHeard();
+    if (this.reminderSubscriber && this.unheardAlertTurn === null) {
+      this.reminders?.confirm(this.reminderSubscriber);
+    }
     switch (message.type) {
       case "hello":
         this.deviceId = message.deviceId;
@@ -250,11 +254,11 @@ export class AssistantSession {
         });
         this.restoreVolume(message.deviceId);
         this.unsubscribeReminders?.();
-        this.unsubscribeReminders =
-          this.reminders?.subscribe({
-            deviceId: this.deviceId,
-            deliver: (labels, late) => void this.triggerTimerAlert(labels, late),
-          }) ?? null;
+        this.reminderSubscriber = {
+          deviceId: this.deviceId,
+          deliver: (labels, late) => void this.triggerTimerAlert(labels, late),
+        };
+        this.unsubscribeReminders = this.reminders?.subscribe(this.reminderSubscriber) ?? null;
         return;
 
       case "ping":
@@ -266,6 +270,8 @@ export class AssistantSession {
         return;
 
       case "wake":
+        // Ao reconectar, um lembrete atrasado pode ter começado a tocar antes deste pedido
+        if (this.state === "speaking") return;
         this.enterStandby("wake");
         return;
 
@@ -276,6 +282,7 @@ export class AssistantSession {
       case "wake_word":
         // Em 'sleeping' no ESP32 precisa acordar primeiro (economia de bateria);
         // no PC Desktop (`alwaysStandby`), dizer "Kiki" acorda direto sem precisar tocar!
+        if (this.state === "speaking") return; // idem: ela já está falando, e depois ouve
         if (message.keyword === "kiki" && this.isBusyElsewhere()) {
           this.enterStandby("answered_elsewhere");
           return;
@@ -493,14 +500,18 @@ export class AssistantSession {
     } catch (err) {
       // Todo cancelamento intencional troca o turno; abortado com turno ativo = estourou o tempo
       if (this.isTurnStale(turnId)) return;
+      console.error(
+        "[stt]",
+        err instanceof AllSttFailedError ? err.details : err instanceof Error ? err.message : err,
+      );
       const message = controller.signal.aborted
-        ? "A transcrição demorou demais. Pode repetir?"
-        : err instanceof Error
+        ? "Demorei demais para entender o áudio. Pode repetir?"
+        : err instanceof AllSttFailedError
           ? err.message
-          : "Falha na transcrição de áudio.";
+          : "Não consegui entender o áudio agora. Pode repetir?";
       this.transition("error", "confused", undefined, false, "stt_error");
       this.emit({ type: "error", code: "STT_ERROR", message });
-      this.enterStandby("error_recovery");
+      await this.say({ text: message, mood: "confused" }, turnId, "error_recovery");
     } finally {
       clearTimeout(timeout);
       if (this.activeAbortController === controller) {
@@ -626,6 +637,7 @@ export class AssistantSession {
         scheduleTimer: (delayMs, label) => {
           this.scheduleProactiveTimer(delayMs, label);
         },
+        reminders: this.reminders,
         currentVolumePercent: this.volumePercent,
         previousVolumePercent: this.previousVolumePercent,
         setAssistantVolume: (volumePercent) => {
@@ -745,13 +757,15 @@ export class AssistantSession {
       this.finishSpeaking();
     } catch (err) {
       if (this.isTurnStale(turnId) || controller.signal.aborted) return;
-      const message =
-        err instanceof Error ? err.message : "Falha inesperada ao consultar a IA.";
-      // O usuário vê a frase simples; o motivo de cada IA fica no registro do servidor
+      // O usuário vê e ouve a frase simples; o motivo fica no registro do servidor
       console.error(
         "[brain]",
-        err instanceof AllProvidersFailedError ? err.details : message,
+        err instanceof AllProvidersFailedError ? err.details : err instanceof Error ? err.message : err,
       );
+      const message =
+        err instanceof AllProvidersFailedError
+          ? err.message
+          : "Deu um nó aqui e eu não consegui responder. Pede de novo?";
 
       this.transition("error", "confused", undefined, false, "llm_error");
       this.emit({
@@ -759,7 +773,7 @@ export class AssistantSession {
         code: "LLM_ERROR",
         message,
       });
-      this.enterStandby("error_recovery");
+      await this.say({ text: message, mood: "confused" }, turnId, "error_recovery");
     } finally {
       if (this.activeAbortController === controller) {
         this.activeAbortController = null;
@@ -892,6 +906,7 @@ export class AssistantSession {
   /** Chamado pelo cliente quando o áudio da Kiki termina de tocar no alto-falante. */
   private handlePlaybackEnd(): void {
     if (this.state !== "speaking") return;
+    this.markAlertHeard();
     this.clearTimers();
 
     if (this.pendingSleepAfterPlayback) {
@@ -933,6 +948,10 @@ export class AssistantSession {
         }
       }, this.config.standbyTimeoutMs);
     }
+    if (this.unheardAlertTurn !== null && this.reminderSubscriber) {
+      this.unheardAlertTurn = null;
+      this.reminders?.redeliver(this.reminderSubscriber);
+    }
   }
 
   private enterListening(followUp: boolean, reason: string): void {
@@ -969,6 +988,7 @@ export class AssistantSession {
     this.confirmation.clear();
     this.pendingSleepAfterPlayback = false;
     // Ao dormir, solta a trava de personalidade mas mantém as 10 últimas mensagens
+    this.unheardAlertTurn = null;
     this.brain.onSleep();
     this.transition("sleeping", "tired", undefined, false, reason);
   }
@@ -1057,6 +1077,7 @@ export class AssistantSession {
     });
 
     if (this.audioEnabled) {
+      this.unheardAlertTurn = turnId;
       const willPlay = await this.speakOnClient(
         alertText,
         this.brain.currentMode,
@@ -1066,6 +1087,7 @@ export class AssistantSession {
     }
 
     if (!this.isTurnStale(turnId)) {
+      this.unheardAlertTurn = null;
       this.enterListening(true, "timer_alert_follow_up");
     }
   }
@@ -1078,6 +1100,7 @@ export class AssistantSession {
     this.confirmation.clear();
     this.unsubscribeReminders?.();
     this.unsubscribeReminders = null;
+    this.reminderSubscriber = null;
     for (const t of this.scheduledTimers) {
       clearTimeout(t);
     }

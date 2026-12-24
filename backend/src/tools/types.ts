@@ -46,6 +46,11 @@ export interface ToolExecutionContext {
   timeZone: string;
   /** Agenda um timer/lembrete proativo na sessão ativa. */
   scheduleTimer?: (delayMs: number, label: string) => void;
+  /** Consulta e cancela o que foi agendado. */
+  reminders?: {
+    list: () => Array<{ id: string; label: string; dueAt: number }>;
+    cancel: (id: string) => void;
+  };
   /** Volume atual da voz da Kiki na sessão (0 a 100). */
   currentVolumePercent?: number;
   /** Volume anterior da voz da Kiki antes da última mudança (para "volta como estava"). */

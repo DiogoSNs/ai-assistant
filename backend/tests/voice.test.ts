@@ -253,6 +253,8 @@ describe("Pipeline de Voz na AssistantSession (STT -> Cérebro -> TTS -> playbac
     await turn;
 
     expect(events.some((e) => e.type === "error" && e.code === "STT_ERROR")).toBe(true);
+    // A falha também vira fala: sem isso ela só voltava ao repouso, muda
+    expect(events.some((e) => e.type === "assistant_text" && e.text.includes("Pode repetir"))).toBe(true);
     expect(session.state).toBe("standby");
     session.dispose();
   });
