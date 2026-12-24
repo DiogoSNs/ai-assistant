@@ -5,6 +5,7 @@ import {
   type AssistantMood,
 } from "../protocol/messages.js";
 import type { LLMToolCall, LLMToolSpec } from "../tools/types.js";
+import { cleanSpokenText, findLooseFields } from "./replyText.js";
 
 // ============================================================================
 // Tipos do Cérebro (LLM Provider, Mensagens de Chat, Tool Calling e JSON)
@@ -23,7 +24,7 @@ export type ChatMessage =
 export const BrainReplySchema = z.object({
   text: z.string().trim().min(1),
   mood: AssistantMoodSchema.catch("neutral"),
-  mode: PersonaModeSchema.optional(),
+  mode: PersonaModeSchema.optional().catch(undefined),
 });
 export type BrainReply = z.infer<typeof BrainReplySchema>;
 
@@ -54,43 +55,67 @@ export interface LLMProvider {
   ): Promise<LLMProviderOutput>;
 }
 
+const LOST_REPLY = "Desculpa, me perdi por um segundo. Pode repetir?";
+
+/** Os objetos `{...}` do texto, com as chaves casadas e sem contar as que estão entre aspas. */
+function findJsonObjects(text: string): string[] {
+  const found: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (inString) {
+      if (char === "\\") i++;
+      else if (char === '"') inString = false;
+    } else if (char === '"' && depth > 0) inString = true;
+    else if (char === "{") {
+      if (depth++ === 0) start = i;
+    } else if (char === "}" && depth > 0 && --depth === 0) found.push(text.slice(start, i + 1));
+  }
+  return found;
+}
+
+/** O campo "text" de um JSON com defeito: cortado no meio, com aspas ou quebra de linha soltas. */
+function readBrokenText(raw: string): string | undefined {
+  const match =
+    /"text"\s*:\s*"([\s\S]*?)(?:"\s*(?:,\s*(?:"(?:mood|mode)"|"?m?o{0,2}d?e?$)|\}|$)|$)/i.exec(raw);
+  return match?.[1]
+    ?.replace(/\\u([\da-f]{4})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\[nrt]/g, " ")
+    .replace(/\\(.)/g, "$1")
+    .replace(/\\$/, "");
+}
+
 /**
- * Faz o parse seguro de uma string JSON vinda da LLM (inclusive se vier
- * envolvida em blocos ```json ... ``` ou texto ao redor) e valida com Zod.
+ * Lê a resposta da LLM. Ela deveria ser só o JSON, mas às vezes vem em texto solto, cortada
+ * ou com o humor escrito no fim da fala: o que sai daqui em `text` pode sempre ser falado.
  */
 export function parseBrainReplyJson(
   rawText: string,
   fallbackMood: AssistantMood = "neutral",
 ): BrainReply {
-  const cleaned = rawText
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
+  const raw = rawText.trim();
+  const objects = findJsonObjects(raw);
 
-  // Tenta JSON direto ou extrai o primeiro objeto JSON balanceado do texto
-  const candidates = [cleaned];
-  const firstBrace = cleaned.indexOf("{");
-  const lastBrace = cleaned.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace > firstBrace) {
-    candidates.push(cleaned.slice(firstBrace, lastBrace + 1));
-  }
-
-  for (const candidate of candidates) {
+  for (const candidate of [raw, ...objects]) {
     try {
-      const parsed = JSON.parse(candidate);
-      const validated = BrainReplySchema.safeParse(parsed);
+      const validated = BrainReplySchema.safeParse(JSON.parse(candidate));
       if (validated.success) {
-        return validated.data;
+        return { ...validated.data, text: cleanSpokenText(validated.data.text) || LOST_REPLY };
       }
     } catch {
       // Tenta próximo candidato
     }
   }
 
+  const broken = readBrokenText(raw);
+  const loose = objects.reduce((text, object) => text.replace(object, " "), raw);
+  const { mood = fallbackMood, mode } = findLooseFields(raw);
   return {
-    text: cleaned || "Desculpa, me perdi por um segundo. Pode repetir?",
-    mood: fallbackMood,
+    text: cleanSpokenText(broken ?? loose) || LOST_REPLY,
+    mood,
+    ...(mode ? { mode } : {}),
   };
 }
 

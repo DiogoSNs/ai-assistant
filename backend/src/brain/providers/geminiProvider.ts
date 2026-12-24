@@ -171,6 +171,7 @@ export class GeminiProvider implements LLMProvider {
         content?: {
           parts?: Array<{
             text?: string;
+            thought?: boolean;
             thoughtSignature?: string;
             functionCall?: { name?: string; args?: Record<string, unknown> };
           }>;
@@ -191,7 +192,8 @@ export class GeminiProvider implements LLMProvider {
       return { kind: "tool_calls", toolCalls };
     }
 
-    const content = parts.map((p) => p.text ?? "").join(" ").trim();
+    // Os pedaços são contínuos ("Já" + " tô"), e os de raciocínio não fazem parte da resposta
+    const content = parts.filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim();
     return {
       kind: "reply",
       reply: parseBrainReplyJson(content),
