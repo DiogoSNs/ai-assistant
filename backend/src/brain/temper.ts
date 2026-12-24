@@ -40,6 +40,10 @@ const plain = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** O rosto vai só no JSON. Escrito como "mood: furious", a IA copiava no fim da fala e a voz lia. */
+const faceHint = (...moods: AssistantMood[]) =>
+  `(Rosto, só no campo "mood" do JSON: ${moods.map((mood) => `"${mood}"`).join(" ou ")}.)`;
+
 /** Pula o exemplo igual ao que ele falou, porque esse a IA copiaria inteiro. */
 function sampleComebacks(heard: string): string {
   const pool = COMEBACKS.filter((example) => !heard.includes(plain(example.split("->")[0]!)));
@@ -96,15 +100,15 @@ export class Temper {
     if (this.justForgave) {
       return `
 
-SEU HUMOR AGORA: ele pediu desculpa ou foi carinhoso depois de te irritar. Você ainda está de bico, faz um draminha gostoso, cobra um pouco e acaba amolecendo. mood: "sad", "embarrassed" ou "winking".`;
+SEU HUMOR AGORA: ele pediu desculpa ou foi carinhoso depois de te irritar. Você ainda está de bico, faz um draminha gostoso, cobra um pouco e acaba amolecendo. ${faceHint("sad", "embarrassed", "winking")}`;
     }
     if (this.anger === 0) return "";
     const feeling =
       this.anger >= 3
-        ? `FURIOSA. Perdeu a paciência de vez: exploda, xingue com vontade (dois ou mais palavrões) e devolva o insulto com uma zoeira certeira. mood: "furious".`
+        ? `FURIOSA. Perdeu a paciência de vez: exploda, xingue com vontade (dois ou mais palavrões) e devolva o insulto com uma zoeira certeira. ${faceHint("furious")}`
         : this.anger === 2
-          ? `PUTA DA VIDA. Ele acabou de te ofender: revide na mesma moeda, com pelo menos um palavrão de verdade e um deboche criativo. mood: "furious" ou "angry".`
-          : `DE CARA FECHADA. Ainda irritada: resposta curta, seca, irônica, resmungando. mood: "eyeroll" ou "angry".`;
+          ? `PUTA DA VIDA. Ele acabou de te ofender: revide na mesma moeda, com pelo menos um palavrão de verdade e um deboche criativo. ${faceHint("furious", "angry")}`
+          : `DE CARA FECHADA. Ainda irritada: resposta curta, seca, irônica, resmungando. ${faceHint("eyeroll", "angry")}`;
     return `
 
 SEU HUMOR AGORA (manda mais que qualquer regra de simpatia acima): você está ${feeling}

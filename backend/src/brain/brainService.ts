@@ -32,6 +32,11 @@ import type { ChatMessage } from "./types.js";
 const MAX_TOOL_ITERATIONS = 3;
 const TOOL_TIMEOUT_MS = 10_000;
 
+/** Fica por último porque é o que a IA mais respeita, e no meio da briga ela esquecia o formato. */
+const REPLY_REMINDER = `
+
+LEMBRETE FINAL: ao responder, devolva só o JSON {"text", "mood", "mode"}. Em "text" vai apenas o que sai da sua boca, em português.`;
+
 export interface BrainServiceOptions {
   router: LLMRouter;
   profile?: UserProfile;
@@ -215,7 +220,8 @@ export class BrainService {
       }) +
       this.temper.describe(this.currentMode, this.modeLocked) +
       describeSpeaker(runtime.speaker, this.profile) +
-      pendingSafetyNotice;
+      pendingSafetyNotice +
+      REPLY_REMINDER;
 
     const labeledText = labelSpeech(runtime.speaker, userText, this.profile);
     const messages: ChatMessage[] = [
@@ -262,8 +268,9 @@ export class BrainService {
         // Registra apenas o turno final na memória deslizante (mantém no máximo 10 mensagens)
         const text = this.addressTo(runtime.speaker, reply.text);
         memory.add("user", labeledText);
-        memory.add("assistant", text);
         const mood = this.temper.matchMood(reply.mood);
+        // No formato pedido: vendo as próprias falas em texto solto, a IA passava a responder assim
+        memory.add("assistant", JSON.stringify({ text, mood, mode: this.currentMode }));
         this.lastMood = mood;
 
         return {
