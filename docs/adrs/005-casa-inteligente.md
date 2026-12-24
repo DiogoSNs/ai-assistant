@@ -33,6 +33,16 @@ Queremos que a Kiki controle dispositivos de casa inteligente (começando por um
 5. **Painel Visual Ao Vivo no `/voice`:**
    - Exposto via `GET /api/smart-home/state` e `POST /api/smart-home/toggle` (sem poluir o contrato WebSocket do futuro ESP32).
 
+6. **Luz do quarto por Bluetooth, através do celular (`PhoneLightHomeProvider`):**
+   - As lâmpadas do quarto só escutam Bluetooth: as cenas da Tuya, que passam pela internet, falham com "dispositivo offline" (erro 5008).
+   - A nuvem manda `light_command` pelo WebSocket já autenticado, e o app Android envia o sinal. O pedido pode vir do PC ou do celular.
+   - **Por que não direto do PC:** o Windows não deixa aplicativos anunciarem esse tipo de pacote ("Acesso negado").
+   - **Como o sinal funciona:** é um anúncio Bluetooth sem conexão, com 26 bytes numa lista de códigos de 16 bits (tipo `0x03`). Os bytes 5 e 6 são o número do comando, e a lâmpada só aceita um número maior que o último. O último byte é um CRC-8 (polinômio `0x07`, início `0x73`) de tudo menos o primeiro byte. O anúncio precisa ser "conectável", senão o Android omite os 3 bytes iniciais e a lâmpada não reage.
+   - **Honestidade:** a lâmpada repete no ar cada comando que aceita, e a Kiki só diz que mexeu na luz depois de ouvir essa repetição. Sem resposta, o app sobe o número aos poucos e tenta de novo. O estado guardado é o do último comando, porque a lâmpada não informa o próprio.
+   - **Convivência com o app da Tuya:** os dois mandam como o mesmo remetente, mas cada um conta por fora. Depois de N comandos da Kiki, o app da Tuya precisa de cerca de N toques até voltar a ser aceito. Trocar o remetente não funciona: a lâmpada ignora.
+   - Na nuvem este provedor substitui o simulador, que fazia a Kiki dizer que ligava aparelhos inexistentes. O simulador continua no servidor local (`npm run dev`). Com `HA_URL` e `HA_TOKEN` definidos, o Home Assistant tem prioridade.
+   - Os sinais captados ficam em `android/local.properties`, fora do Git: com eles, qualquer pessoa por perto controlaria a luz.
+
 ## Como testar com a lâmpada Tuya real via Docker Desktop
 
 ```powershell

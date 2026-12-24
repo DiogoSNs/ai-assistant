@@ -36,7 +36,7 @@ Todas as mensagens JSON devem conter `type`.
 
 | `type` | Campos | Efeito |
 | :--- | :--- | :--- |
-| `hello` | `deviceId: string`, `clientType: "simulator" \| "esp32" \| "cli"`, `protocolVersion: 1`, `capabilities?: { audio?: boolean }` | Registra a sessão e devolve `welcome` com o estado atual, tempos configurados e vozes disponíveis. |
+| `hello` | `deviceId: string`, `clientType: "simulator" \| "esp32" \| "cli"`, `protocolVersion: 1`, `capabilities?: { audio?: boolean, pcControl?: boolean, alwaysStandby?: boolean, lightControl?: boolean }` | Registra a sessão e devolve `welcome` com o estado atual, tempos configurados e vozes disponíveis. |
 | `ping` | `ts?: number` | Mantém conexão ativa; servidor responde `pong`. |
 | `wake` | — | Acorda o assistente de `sleeping` para `standby`. |
 | `sleep` | `reason?: "user_command" \| "idle_timeout" \| "manual"` | Coloca o assistente em `sleeping`. |
@@ -49,6 +49,7 @@ Todas as mensagens JSON devem conter `type`.
 | `set_voice` | `voice: string` | Altera a voz TTS ativa da sessão em tempo real. |
 | `set_location` | `latitude: number`, `longitude: number`, `city?: string` | Atualiza a localização atual da sessão para previsão do tempo e contexto local. |
 | `interrupt` | — | Interrompe `speaking` (*barge-in*) e volta para `listening`. |
+| `light_command_result` | `requestId: string`, `ok: boolean`, `error?: string` | Resposta do app Android a `light_command`. `ok` indica que a lâmpada confirmou o comando. |
 
 ---
 
@@ -62,6 +63,7 @@ Todas as mensagens JSON devem conter `type`.
 | `transcript` | `text: string` | Retorna a transcrição STT do áudio enviado pelo usuário. |
 | `assistant_text` | `text: string`, `mood`, `mode?`, `modeLocked?`, `activity?` | Resposta textual do assistente (com emoção e modo associados). |
 | `assistant_audio` | `audioBase64: string`, `mimeType: string`, `voice: string` | Áudio sintetizado (TTS) da resposta para reprodução no dispositivo. |
+| `light_command` | `requestId: string`, `on: boolean` | Pede ao cliente com `lightControl` para ligar ou desligar a luz do quarto por Bluetooth. |
 | `error` | `code: string`, `message: string` | Erro estruturado (ex.: `INVALID_MESSAGE`, `INVALID_TRANSITION`, `STT_ERROR`, `TTS_ERROR`). |
 
 ---

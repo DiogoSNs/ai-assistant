@@ -21,7 +21,7 @@
 - **Dia a dia:** data/hora, clima (Open-Meteo + GPS opcional), busca na web (Tavily com fallback para Gemini Grounding), timers proativos com alerta visual e controle de volume da voz da Kiki.
 - **Google Multi-Contas (OAuth 2.0):** Google Calendar, Gmail (somente leitura) e Google Tasks simultaneamente em múltiplas contas.
 - **Spotify Premium:** busca/reprodução, controle de faixas/volume/playlists, seletor inteligente de dispositivos (PC/notebook, celular, TV) e player embutido `"Kiki (Mesa)"` via Web Playback SDK.
-- **Casa Inteligente & Controle do PC:** integração com Home Assistant (REST API), ponte Webhook (ex.: Android/MacroDroid), simulador *Virtual Home* (5 cenas), controle de volume/mídia/apps no Windows e confirmação de segurança para ações críticas.
+- **Casa Inteligente & Controle do PC:** integração com Home Assistant (REST API), ponte Webhook (ex.: Android/MacroDroid), luz do quarto por Bluetooth através do app Android, simulador *Virtual Home* (5 cenas) no servidor local, controle de volume/mídia/apps no Windows e confirmação de segurança para ações críticas.
 
 ### Corpo Virtual OLED 60 FPS & PWA (`GET /`)
 - **Motor Vetorial 60 FPS (`backend/public/kiki-face.js`):** 23 expressões autorais com física de molas (*Hooke's Law*), perspectiva 3D esférica, boca sincronizada à faixa vocal real (`AnalyserNode`), moldura redonda estilo ESP32 como padrão, onda sonora estilo Arctic Monkeys *AM* (`dancing`) sincronizada com Spotify em qualquer aparelho, e apagamento suave para preto 100% OLED após 30s dormindo.
@@ -99,6 +99,19 @@ cd android
 ./gradlew installDebug -PkikiUrl=http://localhost:3001      # testa com o servidor do PC
 adb reverse tcp:3001 tcp:3001                               # deixa o celular enxergar o PC
 ```
+
+### Luz do quarto por Bluetooth
+
+O app liga e desliga lâmpadas Tuya que só funcionam por Bluetooth, sem abrir o app da Tuya. O pedido pode ser feito no celular ou no PC, mas a Kiki precisa estar **aberta na tela do celular** (ligada), perto da lâmpada. Brilho e cor ainda não são controlados.
+
+Os sinais são captados do botão ligar/desligar do app da Tuya e ficam só em `android/local.properties`, que não vai para o Git:
+
+```properties
+luz.ligar=<26 bytes em hexadecimal>
+luz.desligar=<26 bytes em hexadecimal>
+```
+
+Sem essas linhas o app funciona normalmente, só não controla a luz. Detalhes no [ADR 005](docs/adrs/005-casa-inteligente.md).
 
 O app é assinado com a chave de testes deste computador (`~/.android/debug.keystore`). Ao instalar por outro PC, desinstale o app antes.
 
