@@ -69,6 +69,7 @@
   const btnToggleTalk = $("btn-toggle-talk");
   const btnToggleScreen = $("btn-toggle-screen");
   const btnLocation = $("btn-location");
+  const btnVoiceTeach = $("btn-voice-teach");
   const chatBox = $("chat-box");
   const txtMsg = $("txt-msg");
   const btnSend = $("btn-send");
@@ -203,6 +204,10 @@
     androidApp && typeof window.KikiAndroid?.setWakeMode === "function" ? window.KikiAndroid : null;
   /** Quem escuta "Kiki" sem depender do navegador: o app do PC ou o do celular. */
   const wakeEngine = desktopApi || androidWake;
+  const voiceId = window.KikiVoiceId;
+  let voiceIdReady = false; // os arquivos do modelo existem neste servidor
+  let voiceCheckId = 0;
+  let voiceLesson = null; // AbortController enquanto ele ensina a voz
   /** O app chama com `error` vazio quando a lâmpada confirmou, ou com o motivo da falha. */
   function sendLightResult(requestId, error) {
     sendWs({ type: "light_command_result", requestId, ok: !error, ...(error ? { error } : {}) });
@@ -1175,6 +1180,20 @@
     }
   }
 
+  /** Manda a fala e, se ela já conhece a voz dele, confere quem falou enquanto a nuvem transcreve. */
+  function sendUserAudio(bytes, mimeType) {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    const checkVoice = voiceIdReady && voiceId.enrolled;
+    const voiceCheck = ++voiceCheckId;
+    sendWs({ type: "user_audio", audioBase64: btoa(binary), mimeType, ...(checkVoice ? { voiceCheck } : {}) });
+    if (!checkVoice) return;
+    voiceId.identify(bytes.buffer).then((result) => {
+      sendWs({ type: "speaker", voiceCheck, who: result.who });
+      showVoiceResult(result);
+    });
+  }
+
   function getMicRms() {
     if (!micAnalyser) return 0;
     const buf = new Uint8Array(micAnalyser.fftSize);
@@ -1239,17 +1258,7 @@
       }
 
       const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType || "audio/webm" });
-      const buffer = await blob.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      let binary = "";
-      for (let i = 0; i < bytes.byteLength; i++) {
-        binary += String.fromCharCode(bytes[i]);
-      }
-      sendWs({
-        type: "user_audio",
-        audioBase64: btoa(binary),
-        mimeType: blob.type || "audio/webm",
-      });
+      sendUserAudio(new Uint8Array(await blob.arrayBuffer()), blob.type || "audio/webm");
     };
 
     isRecording = true;
@@ -1348,11 +1357,16 @@
     }
   }
 
+  /** Quem escuta "Kiki" solta o microfone durante a conversa e enquanto ele ensina a voz. */
+  function followWakeMode(state) {
+    wakeEngine?.setWakeMode(voiceLesson ? "thinking" : state === "sleeping" ? "standby" : state);
+  }
+
   function startPassiveWakeWord() {
     if (wakeEngine) {
       // Chamada com atraso: se a conversa já recomeçou, o microfone é da página
       if (currentState !== "standby" && currentState !== "sleeping") return;
-      wakeEngine.setWakeMode("standby");
+      followWakeMode("standby");
       lblPassive.textContent = 'offline ("Kiki")';
       return;
     }
@@ -1360,7 +1374,7 @@
       lblPassive.textContent = "sem permissão do microfone";
       return;
     }
-    if (!SpeechRecognitionAPI || passiveActive || currentState !== "standby" || isRecording) {
+    if (!SpeechRecognitionAPI || voiceLesson || passiveActive || currentState !== "standby" || isRecording) {
       return;
     }
     releaseMediaStreamOnly();
@@ -1395,7 +1409,9 @@
         stopPassiveWakeWord();
         const normalized = `Kiki, ${afterWake}`;
         appendChat("didi", normalized);
-        sendWs({ type: "user_text", text: normalized });
+        // Aqui o navegador só entrega o texto: sem o som, não dá para saber quem falou
+        const speaker = voiceIdReady && voiceId.enrolled ? { speaker: "unsure" } : {};
+        sendWs({ type: "user_text", text: normalized, ...speaker });
         return;
       }
 
@@ -1489,7 +1505,7 @@
     wakeWordDebounceTimer = null;
     passiveActive = false;
     if (wakeEngine && currentState !== "standby" && currentState !== "speaking") {
-      wakeEngine.setWakeMode(currentState);
+      followWakeMode(currentState);
     }
     if (passiveRecognition) {
       try {
@@ -1839,7 +1855,7 @@
   }
 
   // Uma versão nova publicada só valia ao fechar e abrir a Kiki; agora a página troca sozinha
-  const PAGE_FILES = ["/", "/kiki-app.js", "/kiki-face.js"];
+  const PAGE_FILES = ["/", "/kiki-app.js", "/kiki-face.js", "/kiki-voice-id.js"];
   const UPDATE_CHECK_MS = 30 * 60_000;
   let updateCheckTimer = null;
   let outdated = false;
@@ -1959,7 +1975,7 @@
           if (wakeEngine) {
             shouldStayAwake = true;
             cancelSleepBlackout();
-            wakeEngine.setWakeMode(msg.state === "sleeping" ? "standby" : msg.state);
+            followWakeMode(msg.state);
             if (msg.state === "standby") {
               scheduleSleepCountdown();
               scheduleIdleRandomGif();
@@ -1992,9 +2008,8 @@
           // Lembrete com a tela apagada: acende para dar para ver
           if (msg.reason === "timer_alert") androidWake?.showScreen?.();
           // Nos apps, mesmo em soneca visual ("pode descansar"), continua ouvindo "Kiki"!
-          if (wakeEngine) {
-            wakeEngine.setWakeMode(msg.state === "sleeping" ? "standby" : msg.state);
-          }
+          if (msg.state !== "standby" && msg.state !== "sleeping") voiceLesson?.abort();
+          followWakeMode(msg.state);
           updateStatusBadge(msg.state);
           face.setState(msg.state, msg.mood, msg.activity || null);
           updateControlsState();
@@ -2227,7 +2242,7 @@
     const command = wakeCommand;
     wakeCommand = null;
     if (!command || Date.now() > command.validUntil) return false;
-    sendWs({ type: "user_audio", audioBase64: command.audio, mimeType: "audio/wav" });
+    sendUserAudio(Uint8Array.from(atob(command.audio), (char) => char.charCodeAt(0)), "audio/wav");
     return true;
   }
   if (androidWake) {
@@ -2253,6 +2268,7 @@
   function setDrawerOpen(open) {
     const hadFocus = drawer.contains(document.activeElement);
     drawer.classList.toggle("open", open);
+    if (!open) voiceLesson?.abort();
     btnMenu.classList.toggle("open", open);
     btnMenu.setAttribute("aria-expanded", String(open));
     drawer.toggleAttribute("inert", !open); // fechado, sai da navegação por teclado
@@ -2337,6 +2353,83 @@
       }
     }
   }
+
+  // Reconhecer a voz do dono
+  function updateVoiceIdUi() {
+    const { enrolled } = voiceId;
+    $("lbl-voice-id").textContent = enrolled
+      ? "Ela já conhece sua voz neste aparelho"
+      : "Só você é chamado pelo apelido. Fica guardado neste aparelho";
+    btnVoiceTeach.textContent = voiceLesson ? "Cancelar" : enrolled ? "Ensinar de novo" : "Ensinar";
+    $("row-voice-forget").hidden = !enrolled || Boolean(voiceLesson);
+    $("voice-lesson").hidden = !voiceLesson;
+  }
+
+  function showVoiceResult({ who, score, minimum }) {
+    const label = { owner: "Era você", other: "Era outra pessoa", unsure: "Fiquei na dúvida" }[who];
+    const percent = (value) => Math.max(0, Math.round(value * 100));
+    $("lbl-voice-last").textContent =
+      score === undefined ? label : `${label}: ${percent(score)}% parecida (mínimo ${percent(minimum)}%)`;
+  }
+
+  function showVoiceStep({ stage, index, total, phrase, far, retry }) {
+    const step = $("lbl-voice-step");
+    if (stage === "loading") {
+      step.textContent = "Preparando. Na primeira vez demora um pouco...";
+      $("lbl-voice-phrase").textContent = "";
+      return;
+    }
+    const hint =
+      stage === "checking"
+        ? "Entendi, só um instante..."
+        : retry
+          ? "Não ouvi bem. Leia de novo:"
+          : far
+            ? "Agora de mais longe, uns dois passos:"
+            : "Leia em voz alta, do seu jeito:";
+    step.textContent = `Frase ${index + 1} de ${total}. ${hint}`;
+    $("lbl-voice-phrase").textContent = phrase;
+  }
+
+  async function teachVoice() {
+    if (currentState !== "standby" && currentState !== "sleeping") {
+      showNotice("Espere a conversa terminar para ensinar sua voz.", 4000);
+      return;
+    }
+    const lesson = new AbortController();
+    voiceLesson = lesson;
+    stopPassiveWakeWord();
+    followWakeMode(currentState);
+    updateVoiceIdUi();
+    try {
+      await voiceId.enroll({ onStep: showVoiceStep, signal: lesson.signal });
+      showNotice("Pronto, agora eu conheço sua voz!", 5000);
+    } catch (error) {
+      if (!lesson.signal.aborted) {
+        const denied = error?.name === "NotAllowedError";
+        showNotice(denied ? "Microfone indisponível — verifique a permissão" : error.message, 6000);
+      }
+    } finally {
+      voiceLesson = null;
+      updateVoiceIdUi();
+      startPassiveWakeWord();
+    }
+  }
+
+  async function initVoiceId() {
+    voiceIdReady = await voiceId.isAvailable();
+    if (!voiceIdReady) return;
+    $("group-voice-id").hidden = false;
+    updateVoiceIdUi();
+    if (voiceId.enrolled) voiceId.warmUp();
+  }
+
+  btnVoiceTeach.addEventListener("click", () => (voiceLesson ? voiceLesson.abort() : teachVoice()));
+  $("btn-voice-forget").addEventListener("click", () => {
+    voiceId.forget();
+    $("lbl-voice-last").textContent = "Nenhuma ainda";
+    updateVoiceIdUi();
+  });
 
   function applySavedPrefs() {
     const prefs = readPrefs();
@@ -2653,5 +2746,6 @@
   applySavedPrefs();
   loadMochiCatalog();
   initIntegrationsStatus();
+  initVoiceId();
   connectWs();
 })();

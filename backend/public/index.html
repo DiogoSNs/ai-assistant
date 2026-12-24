@@ -658,6 +658,13 @@
       text-overflow: ellipsis;
     }
 
+    .row-sub.wrap { white-space: normal; }
+
+    #group-voice-id:not([hidden]) { display: contents; }
+
+    .voice-lesson { padding: 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+    .voice-lesson p { margin: 6px 0 0; min-height: 2.7em; font-size: 17px; font-weight: 600; line-height: 1.35; }
+
     /* Switch moderno estilo iOS */
     .switch-btn {
       position: relative;
@@ -1120,6 +1127,30 @@
         </div>
       </div>
 
+      <div id="group-voice-id" hidden>
+        <div class="group-label">Sua voz</div>
+        <div class="card">
+          <div class="row">
+            <div class="row-info">
+              <span class="row-title">Reconhecer sua voz</span>
+              <span id="lbl-voice-id" class="row-sub wrap"></span>
+            </div>
+            <button id="btn-voice-teach" class="mini-btn" type="button">Ensinar</button>
+          </div>
+          <div id="voice-lesson" class="voice-lesson" aria-live="polite" hidden>
+            <span id="lbl-voice-step" class="row-sub wrap"></span>
+            <p id="lbl-voice-phrase"></p>
+          </div>
+          <div id="row-voice-forget" class="row" hidden>
+            <div class="row-info">
+              <span class="row-title">Última fala conferida</span>
+              <span id="lbl-voice-last" class="row-sub wrap">Nenhuma ainda</span>
+            </div>
+            <button id="btn-voice-forget" class="mini-btn" type="button">Esquecer</button>
+          </div>
+        </div>
+      </div>
+
       <details class="expr-accordion">
         <summary>
           <span>Testar expressões</span>
@@ -1206,6 +1237,7 @@
   </aside>
 
   <script src="/kiki-face.js"></script>
+  <script src="/kiki-voice-id.js"></script>
   <script src="/kiki-app.js"></script>
 </body>
 </html>
