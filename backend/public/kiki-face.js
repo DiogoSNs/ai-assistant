@@ -292,7 +292,13 @@
       return hour >= 0 && hour < 5;
     }
 
+    /** Pensando com uma ferramenta em uso: é quando aparece o ícone, sempre com a cara focada. */
+    _isWorking() {
+      return this.assistantState === "thinking" && Boolean(this.activity);
+    }
+
     _resolveEffectiveExpression(now) {
+      if (this._isWorking()) return "focused";
       if (this.overrideMood && now < this.overrideUntil) {
         return this.overrideMood;
       }
@@ -808,7 +814,7 @@
 
     _drawActivityIcon(w, h, t, unit) {
       // Sem notinha musical: música ativa usa a onda sonora (dancing) em tela cheia!
-      if (!this.activity || this.activity === "controlling_music") return;
+      if (!this._isWorking() || this.activity === "controlling_music") return;
       const ctx = this.ctx;
       const ix = w / 2 + Math.min(w * 0.36, unit * 0.90);
       const iy = h / 2 - Math.min(h * 0.36, unit * 0.96);
