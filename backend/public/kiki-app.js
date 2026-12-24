@@ -66,6 +66,8 @@
   const btnFrameToggle = $("btn-frame-toggle");
   const btnNextScaleGif = $("btn-next-scale-gif");
   const btnToggleSubtitles = $("btn-toggle-subtitles");
+  const btnToggleTalk = $("btn-toggle-talk");
+  const btnToggleScreen = $("btn-toggle-screen");
   const btnLocation = $("btn-location");
   const chatBox = $("chat-box");
   const txtMsg = $("txt-msg");
@@ -207,6 +209,7 @@
   if (phoneLight) window.kikiLightResult = sendLightResult;
   // Sem como ouvir "Kiki", a tela mostra um botão para falar
   const needsTalkButton = !desktopApi && !SpeechRecognitionAPI;
+  const canKeepScreenOn = typeof window.KikiAndroid?.setKeepScreenOn === "function";
   let passiveRecognition = null;
   let passiveActive = false;
   let passiveWakeCooldownUntil = 0;
@@ -1985,6 +1988,7 @@
           if (msg.frameMode) setRoundFrame(msg.frameMode === "round");
           if (msg.visualMode) setVisualMode(msg.visualMode);
           if (typeof msg.subtitles === "boolean") setSubtitles(msg.subtitles);
+          if (typeof msg.talkButton === "boolean" && androidWake) setTalkButton(msg.talkButton);
           break;
 
         case "pc_command":
@@ -2178,6 +2182,27 @@
     savePref("subtitles", enabled);
   }
 
+  function setSwitch(button, on) {
+    button.classList.toggle("active", on);
+    button.setAttribute("aria-checked", String(on));
+  }
+
+  /** Botão de falar do celular. Sem ele, a conversa é só por voz (ou pelo painel). */
+  function setTalkButton(shown) {
+    if (!needsTalkButton) return;
+    btnTalk.hidden = !shown;
+    document.body.classList.toggle("has-talk-button", shown);
+    setSwitch(btnToggleTalk, shown);
+    savePref("talkButton", shown);
+  }
+
+  function setKeepScreenOn(on) {
+    if (!canKeepScreenOn) return;
+    window.KikiAndroid.setKeepScreenOn(on);
+    setSwitch(btnToggleScreen, on);
+    savePref("keepScreenOn", on);
+  }
+
   function setVisualMode(mode) {
     if (!["hybrid", "vector", "mochi"].includes(mode)) return;
     visualMode = mode;
@@ -2204,6 +2229,9 @@
     const prefs = readPrefs();
     if (typeof prefs.roundFrame === "boolean" && !desktopApi) setRoundFrame(prefs.roundFrame);
     if (typeof prefs.subtitles === "boolean") setSubtitles(prefs.subtitles);
+    // Sem quem ouça "Kiki" (navegador do celular), o botão é o único jeito de falar
+    setTalkButton(androidWake ? prefs.talkButton !== false : true);
+    setKeepScreenOn(prefs.keepScreenOn === true);
     setVisualMode(prefs.visualMode || "hybrid");
   }
 
@@ -2322,14 +2350,17 @@
     stopAudioPlayback();
     sendWs({ type: "sleep", reason: "manual" });
   });
-  if (needsTalkButton) {
-    btnTalk.hidden = false;
-    document.body.classList.add("has-talk-button");
-    if (!androidWake) {
-      lblPassive.textContent = "toque no microfone";
-      $("chat-empty").textContent = "Toque no microfone ou escreva aqui embaixo.";
-    }
+  if (needsTalkButton && !androidWake) {
+    lblPassive.textContent = "toque no microfone";
+    $("chat-empty").textContent = "Toque no microfone ou escreva aqui embaixo.";
   }
+  $("row-talk-button").hidden = !(needsTalkButton && androidWake);
+  $("row-keep-screen").hidden = !canKeepScreenOn;
+  $("row-fullscreen").hidden = androidApp; // o app já ocupa a tela toda
+  btnToggleTalk.addEventListener("click", () => setTalkButton(btnTalk.hidden));
+  btnToggleScreen.addEventListener("click", () =>
+    setKeepScreenOn(!btnToggleScreen.classList.contains("active")),
+  );
   btnTalk.addEventListener("click", () => {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       showNotice("Sem conexão. Tentando voltar...", 4000);

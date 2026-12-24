@@ -309,6 +309,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     frameMode: z.enum(["round", "fullscreen"]).optional(),
     visualMode: z.enum(["hybrid", "vector", "mochi"]).optional(),
     subtitles: z.boolean().optional(),
+    talkButton: z.boolean().optional(),
   }),
 
   /** Envia um comando de controle local do PC Windows para o app Desktop conectado. */

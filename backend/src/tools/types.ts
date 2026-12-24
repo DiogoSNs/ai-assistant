@@ -21,6 +21,8 @@ export interface KikiUiConfigPatch {
   frameMode?: "round" | "fullscreen";
   visualMode?: "hybrid" | "vector" | "mochi";
   subtitles?: boolean;
+  /** Botão de microfone que aparece no celular. */
+  talkButton?: boolean;
 }
 
 /** Estado atual da própria Kiki na sessão (para auto-conhecimento honesto). */

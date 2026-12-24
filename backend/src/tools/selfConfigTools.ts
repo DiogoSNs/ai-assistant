@@ -28,6 +28,7 @@ const ConfigureKikiArgsSchema = z.object({
   frameMode: z.enum(["round", "fullscreen"]).optional(),
   visualMode: z.enum(["hybrid", "vector", "mochi"]).optional(),
   subtitles: z.boolean().optional(),
+  talkButton: z.boolean().optional(),
 });
 
 /**
@@ -158,6 +159,11 @@ export function createSelfConfigTools(
           type: "boolean",
           description: "Liga (true) ou desliga (false) as legendas na tela da Kiki.",
         },
+        talkButton: {
+          type: "boolean",
+          description:
+            "Mostra (true) ou esconde (false) o botão de microfone na tela do celular. Escondido, a conversa é só por voz.",
+        },
       },
       required: [],
     },
@@ -189,13 +195,15 @@ export function createSelfConfigTools(
       if (
         args.frameMode !== undefined ||
         args.visualMode !== undefined ||
-        args.subtitles !== undefined
+        args.subtitles !== undefined ||
+        args.talkButton !== undefined
       ) {
         if (ctx.setUiConfig) {
           ctx.setUiConfig({
             ...(args.frameMode !== undefined ? { frameMode: args.frameMode } : {}),
             ...(args.visualMode !== undefined ? { visualMode: args.visualMode } : {}),
             ...(args.subtitles !== undefined ? { subtitles: args.subtitles } : {}),
+            ...(args.talkButton !== undefined ? { talkButton: args.talkButton } : {}),
           });
           if (args.frameMode) {
             changes.push(
@@ -210,6 +218,13 @@ export function createSelfConfigTools(
           if (args.subtitles !== undefined) {
             changes.push(args.subtitles ? "Legendas ativadas." : "Legendas desativadas.");
           }
+          if (args.talkButton !== undefined) {
+            changes.push(
+              args.talkButton
+                ? "Botão de microfone do celular visível."
+                : "Botão de microfone do celular escondido.",
+            );
+          }
         } else {
           errors.push("Controle visual da tela não está disponível nesta sessão.");
         }
@@ -219,7 +234,7 @@ export function createSelfConfigTools(
         return JSON.stringify({
           ok: false,
           message:
-            "Nenhuma configuração foi especificada. Informe aiProvider, voice, frameMode, visualMode ou subtitles.",
+            "Nenhuma configuração foi especificada. Informe aiProvider, voice, frameMode, visualMode, subtitles ou talkButton.",
         });
       }
 

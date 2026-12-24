@@ -582,6 +582,7 @@
     }
 
     .row:last-child { border-bottom: none; }
+    .row[hidden] { display: none; }
 
     .row-info {
       display: flex;
@@ -1080,7 +1081,21 @@
           </div>
           <button id="btn-toggle-subtitles" class="switch-btn" type="button" role="switch" aria-checked="false" aria-label="Legendas na tela"></button>
         </div>
-        <div class="row">
+        <div id="row-talk-button" class="row" hidden>
+          <div class="row-info">
+            <span class="row-title">Botão de microfone</span>
+            <span class="row-sub">Desligado, é só chamar "Kiki"</span>
+          </div>
+          <button id="btn-toggle-talk" class="switch-btn active" type="button" role="switch" aria-checked="true" aria-label="Botão de microfone"></button>
+        </div>
+        <div id="row-keep-screen" class="row" hidden>
+          <div class="row-info">
+            <span class="row-title">Tela sempre ligada</span>
+            <span class="row-sub">Enquanto a Kiki estiver aberta</span>
+          </div>
+          <button id="btn-toggle-screen" class="switch-btn" type="button" role="switch" aria-checked="false" aria-label="Tela sempre ligada"></button>
+        </div>
+        <div id="row-fullscreen" class="row">
           <div class="row-info">
             <span class="row-title">Tela cheia</span>
             <span class="row-sub">Expande para o monitor inteiro</span>
