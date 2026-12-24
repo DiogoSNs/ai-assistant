@@ -20,6 +20,8 @@ export interface SelfConfigToolsDeps {
   pcControl?: PcControlProvider;
 }
 
+const VISUAL_MODE_LABELS = { hybrid: "híbrida", vector: "só vetorial", mochi: "só GIFs" };
+
 const EmptyArgsSchema = z.object({});
 
 const ConfigureKikiArgsSchema = z.object({
@@ -210,11 +212,11 @@ export function createSelfConfigTools(
             changes.push(
               args.frameMode === "round"
                 ? "Tela colocada em moldura redonda."
-                : "Tela colocada em tela cheia OLED.",
+                : "Tela cheia ativada.",
             );
           }
           if (args.visualMode) {
-            changes.push(`Modo visual alterado para ${args.visualMode}.`);
+            changes.push(`Aparência alterada para ${VISUAL_MODE_LABELS[args.visualMode]}.`);
           }
           if (args.subtitles !== undefined) {
             changes.push(args.subtitles ? "Legendas ativadas." : "Legendas desativadas.");

@@ -409,7 +409,7 @@
       lblMochiCount.textContent =
         mochiCatalog.total > 0
           ? `${mochiCatalog.total} reações em GIF`
-          : "Modo 100% vetorial";
+          : "Só o rosto desenhado";
     } catch {}
   }
 
@@ -536,7 +536,7 @@
       const pool = mochiCatalog.idlePool || [];
       if (pool.length > 0) {
         const pick = pool[Math.floor(Math.random() * pool.length)];
-        showMochiGif(pick, `Ociosa em standby: ${pick.replace(".gif", "")}`);
+        showMochiGif(pick, "Fazendo graça sozinha");
       }
       scheduleIdleRandomGif();
     }, delay);
@@ -566,7 +566,7 @@
 
       showMochiGif(
         file,
-        `Escala "${scale.label}" (${stepNum}/${totalInScale}): ${file.replace(".gif", "")}`,
+        `${scale.label} (${stepNum} de ${totalInScale})`,
         visualMode === "mochi",
       ).then((durationMs) => {
         lastScaleTapAt += durationMs; // os 9s para trocar de escala contam a partir do fim do GIF
@@ -591,7 +591,7 @@
     const vScale = vectorScales[currentScaleIdx % vectorScales.length];
     const expr = vScale[currentStepIdx % vScale.length];
     face.setTemporaryExpression(expr, 3000);
-    lblScaleInfo.textContent = `Escala Vetorial: ${expr}`;
+    lblScaleInfo.textContent = `Reação: ${EXPR_LABELS_PT[expr] || "surpresa"}`;
 
     currentStepIdx += 1;
     if (currentStepIdx >= vScale.length) {

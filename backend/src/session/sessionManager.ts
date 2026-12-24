@@ -45,6 +45,8 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   voiceTimeoutMs: 15_000,
 };
 
+const AI_NAMES = { auto: "Automática", groq: "Groq", gemini: "Gemini" };
+
 /** Tempo máximo ouvindo sem nenhum sinal do cliente (ex.: microfone travou). */
 const LISTENING_WATCHDOG_MS = 60_000;
 
@@ -297,7 +299,7 @@ export class AssistantSession {
             type: "error",
             code: "INVALID_TRANSITION",
             message:
-              "Assistente está em sleeping; envie 'wake' antes da palavra-chave.",
+              "Estou dormindo. Toque em mim para eu acordar.",
           });
           return;
         }
@@ -447,7 +449,7 @@ export class AssistantSession {
       this.emit({
         type: "error",
         code: "INVALID_TRANSITION",
-        message: "Assistente está em sleeping; acorde-o antes de enviar áudio.",
+        message: "Estou dormindo. Toque em mim para eu acordar.",
       });
       return;
     }
@@ -456,7 +458,7 @@ export class AssistantSession {
       this.emit({
         type: "error",
         code: "STT_NOT_CONFIGURED",
-        message: "Nenhum provedor STT configurado (verifique GROQ_API_KEY).",
+        message: "Estou sem o serviço que entende a voz. Dá para digitar no menu.",
       });
       this.enterStandby("stt_unavailable");
       return;
@@ -554,7 +556,7 @@ export class AssistantSession {
       this.emit({
         type: "error",
         code: "INVALID_TRANSITION",
-        message: "Assistente está em sleeping; acorde-o antes de enviar texto.",
+        message: "Estou dormindo. Toque em mim para eu acordar.",
       });
       return;
     }
@@ -677,7 +679,7 @@ export class AssistantSession {
             return {
               ok: false,
               activeOrder: available,
-              message: `O provedor "${provider}" não está configurado agora. Disponíveis: ${available.join(", ")}.`,
+              message: `${AI_NAMES[provider]} não está disponível agora.`,
             };
           }
           this.aiProviderPreference = provider;
@@ -691,8 +693,8 @@ export class AssistantSession {
             activeOrder,
             message:
               provider === "auto"
-                ? `IA voltada para o modo automático (${activeOrder.join(" -> ")}).`
-                : `IA principal alterada para ${provider} (ordem: ${activeOrder.join(" -> ")}).`,
+                ? "A escolha da IA voltou a ser automática."
+                : `Agora a IA principal é a ${AI_NAMES[provider]}.`,
           };
         },
         setVoice: (requestedVoice) => {
@@ -881,11 +883,10 @@ export class AssistantSession {
       return true;
     } catch (err) {
       if (this.isTurnStale(turnId)) return false;
+      if (!controller.signal.aborted) console.error("[voz]", err instanceof Error ? err.message : err);
       const message = controller.signal.aborted
         ? "A voz demorou demais; usando a voz do aparelho."
-        : err instanceof Error
-          ? err.message
-          : "Falha ao sintetizar voz (TTS).";
+        : "Minha voz falhou; usando a voz do aparelho.";
       // Avisa o cliente para falar com a voz local. Continuamos em 'speaking' até ele
       // terminar, senão o microfone abriria e gravaria a própria Kiki.
       this.armPlaybackTimeout(text);
