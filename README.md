@@ -88,10 +88,11 @@ npm run shortcut     # cria o atalho
 
 ## App Android (`android/`)
 
-App em Kotlin que abre a Kiki da nuvem em tela cheia, com microfone, som e aviso de falta de internet. Nesta versão a conversa começa pelo botão de microfone; a palavra "Kiki" ainda não é ouvida no celular. Funciona do Android 13 em diante.
+App em Kotlin que abre a Kiki da nuvem em tela cheia, com microfone, som e aviso de falta de internet. Ela ouve "Kiki" mesmo com a **tela apagada**, acende a tela e já começa a escutar; o botão de microfone continua como opção. Funciona do Android 13 em diante.
 
 - **Pré-requisitos:** Java 21, ferramentas do Android (SDK) e a **Depuração USB** ligada no celular.
 - Crie `android/local.properties` com o caminho do SDK, por exemplo `sdk.dir=C\:/Users/voce/AppData/Local/Android/Sdk`.
+- Baixe o modelo de voz, o mesmo do app do PC: `npm install` e `npm run setup:model` dentro de `desktop/`.
 
 ```bash
 cd android
@@ -100,9 +101,13 @@ cd android
 adb reverse tcp:3001 tcp:3001                               # deixa o celular enxergar o PC
 ```
 
+### Ouvir "Kiki" com a tela apagada
+
+Na primeira abertura o app pede microfone, notificações, "aparecer sobre outros apps" e uso da bateria sem restrição. Enquanto ele escuta, uma notificação fixa fica visível, com o botão **Parar de ouvir**. Para encerrar tudo, use **Fechar a Kiki**, no fim do painel: ela só volta a ouvir quando o app for aberto. Depois de reiniciar o celular, abra a Kiki uma vez. O reconhecimento é feito no próprio celular, sem internet. Detalhes no [ADR 009](docs/adrs/009-escuta-no-celular.md).
+
 ### Luz do quarto por Bluetooth
 
-O app liga e desliga lâmpadas Tuya que só funcionam por Bluetooth, sem abrir o app da Tuya. O pedido pode ser feito no celular ou no PC, mas a Kiki precisa estar **aberta na tela do celular** (ligada), perto da lâmpada. Brilho e cor ainda não são controlados.
+O app liga e desliga lâmpadas Tuya que só funcionam por Bluetooth, sem abrir o app da Tuya. O pedido pode ser feito no celular ou no PC, mas o app da Kiki precisa estar **aberto no celular**, perto da lâmpada. Se a tela estiver apagada, ela acende para cumprir o pedido e apaga logo depois. Brilho e cor ainda não são controlados.
 
 Os sinais são captados do botão ligar/desligar do app da Tuya e ficam só em `android/local.properties`, que não vai para o Git:
 
@@ -161,3 +166,4 @@ O motor vetorial 60 FPS da Kiki foi escrito do zero em Canvas 2D, com inspiraç�
 - [ADR #006 — O Corpo Virtual da Kiki (Motor Vetorial 60 FPS + PWA)](docs/adrs/006-corpo-virtual.md)
 - [ADR #007 — Nuvem 24/7 no Cloudflare Workers + SQLite Durable Object](docs/adrs/007-nuvem-cloudflare.md)
 - [ADR #008 — App Desktop Redondo no Windows (Electron)](docs/adrs/008-app-desktop-windows.md)
+- [ADR #009 — Escuta de "Kiki" no Celular, com a Tela Apagada](docs/adrs/009-escuta-no-celular.md)
