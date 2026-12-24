@@ -43,8 +43,9 @@ Todas as mensagens JSON devem conter `type`.
 | `wake_word` | `keyword?: string` | Sinaliza detecção da palavra-chave em `standby` → transita para `listening`. Com `keyword: "kiki"`, se outro aparelho já estiver conversando, devolve `state` em `standby` com `reason: "answered_elsewhere"`. |
 | `speech_start` | — | Sinaliza que o usuário começou a falar durante `listening` (cancela o timer de 5s para não cortar frases longas). |
 | `listen_stop` | `reason?: "speech_end" \| "follow_up_timeout" \| "manual"` | Encerra escuta (`follow_up_timeout` volta para `standby`). |
-| `user_text` | `text: string` | Envia entrada textual (usado nos testes, CLI, fallback ou frase completa capturada com wake word). |
-| `user_audio` | `audioBase64: string`, `mimeType: string` | Envia áudio gravado da fala do usuário para transcrição STT no backend. |
+| `user_text` | `text: string`, `speaker?: "owner" \| "other" \| "unsure"` | Envia entrada textual (usado nos testes, CLI, fallback ou frase completa capturada com wake word). Sem `speaker`, presume o dono. |
+| `user_audio` | `audioBase64: string`, `mimeType: string`, `voiceCheck?: number` | Envia áudio gravado da fala do usuário para transcrição STT no backend. Com `voiceCheck`, o servidor espera a mensagem `speaker` de mesmo número por até 1,5 s depois da transcrição. |
+| `speaker` | `voiceCheck: number`, `who: "owner" \| "other" \| "unsure"` | Resultado da conferência de voz feita no aparelho. Só com `owner` a Kiki usa o apelido do dono. |
 | `playback_end` | — | Notifica que o áudio da resposta terminou de tocar, iniciando a janela real de 5s em `listening`. |
 | `set_voice` | `voice: string` | Altera a voz TTS ativa da sessão em tempo real. |
 | `set_location` | `latitude: number`, `longitude: number`, `city?: string` | Atualiza a localização atual da sessão para previsão do tempo e contexto local. |

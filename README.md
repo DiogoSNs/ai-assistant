@@ -122,6 +122,8 @@ flowchart LR
 
 **Uma IA educada demais.** Modelos de linguagem respondem a um insulto com gentileza. A irritação da Kiki é calculada fora do modelo, dura alguns turnos e só passa com o tempo ou com um pedido de desculpas. [ADR 002](docs/adrs/002-cerebro-llm.md)
 
+**Saber quem está falando.** Ela só chama o dono pelo apelido, e a comparação de voz roda no próprio aparelho, sem enviar a marca da voz a ninguém. Com áudios limpos o limite parecia fácil de escolher; gravando pelo microfone do celular, 19% das outras vozes passavam. Refazer a medição nessas condições baixou para menos de 5%. [ADR 010](docs/adrs/010-reconhecer-a-voz.md)
+
 **Custo zero de verdade.** Quando um provedor de IA falha ou atinge o limite, outro assume. A voz tem uma trava mensal abaixo da cota gratuita.
 
 ## Rodando o projeto
@@ -154,8 +156,9 @@ As decisões do projeto estão registradas em ordem:
 [casa inteligente](docs/adrs/005-casa-inteligente.md),
 [corpo virtual](docs/adrs/006-corpo-virtual.md),
 [nuvem](docs/adrs/007-nuvem-cloudflare.md),
-[app para Windows](docs/adrs/008-app-desktop-windows.md) e
-[escuta no celular](docs/adrs/009-escuta-no-celular.md).
+[app para Windows](docs/adrs/008-app-desktop-windows.md),
+[escuta no celular](docs/adrs/009-escuta-no-celular.md) e
+[reconhecimento da voz](docs/adrs/010-reconhecer-a-voz.md).
 O contrato entre o cérebro e os corpos está em [protocolo](docs/protocol.md).
 
 O próximo corpo planejado é físico: uma telinha redonda com ESP32-S3.

@@ -18,6 +18,7 @@ Tudo o que é preciso para rodar a Kiki no computador, na nuvem, no Windows e no
 ```bash
 cd backend
 npm install
+npm run setup:voice  # opcional: motor que reconhece a sua voz (15 MB)
 npm run dev
 ```
 
