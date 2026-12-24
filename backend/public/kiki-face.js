@@ -56,6 +56,12 @@
     impulse(v) {
       this.vel += v;
     }
+    /** Vai direto ao valor, sem animar. */
+    stopAt(value) {
+      this.value = value;
+      this.target = value;
+      this.vel = 0;
+    }
   }
 
   /** Lista completa de expressões suportadas pelo motor vetorial. */
@@ -984,6 +990,7 @@
       this._lastExpr = expr;
 
       this._applyTargets(expr);
+      if (expr === "crying") this.s.browAlpha.stopAt(0); // a sobrancelha da raiva piscava no começo do choro
 
       // Comportamento do olhar
       if (expr === "sleeping") {
@@ -1037,6 +1044,8 @@
       const topTiltL = this.s.topTiltL.step(k);
       const topTiltR = this.s.topTiltR.step(k);
       const browAlpha = this.s.browAlpha.step(k);
+      // Ao sumir, a mola passava do zero e voltava: a sobrancelha reaparecia por um instante
+      if (browAlpha < 0) this.s.browAlpha.stopAt(0);
       const browLiftL = this.s.browLiftL.step(k);
       const browLiftR = this.s.browLiftR.step(k);
       const browAngleL = this.s.browAngleL.step(k);
