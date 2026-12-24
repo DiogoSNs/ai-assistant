@@ -399,6 +399,21 @@
 
     .tab-panel.active { display: flex; }
 
+    .quit-btn {
+      margin: 0 18px 16px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+      color: var(--danger);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .quit-btn[hidden] { display: none; }
+
     /* Ações rápidas em pílulas limpas (Aba Chat) */
     .quick-actions {
       display: grid;
@@ -1170,6 +1185,9 @@
         <a href="/voice" class="footer-link">Central & Diagnóstico</a>
       </div>
     </section>
+
+    <!-- Só no app Android: encerra também a escuta de "Kiki" -->
+    <button id="btn-quit" class="quit-btn" type="button" hidden>Fechar a Kiki</button>
   </aside>
 
   <script src="/kiki-face.js"></script>

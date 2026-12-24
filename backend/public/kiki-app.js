@@ -194,7 +194,12 @@
     : window.SpeechRecognition || window.webkitSpeechRecognition;
   // O app oferece `setLight` quando sabe acionar a luz do quarto por Bluetooth
   const phoneLight =
-    androidApp && typeof window.KikiAndroid?.setLight === "function" ? window.KikiAndroid : null;
+    androidApp && window.KikiAndroid?.canControlLight?.() ? window.KikiAndroid : null;
+  // O app ouve "Kiki" por fora da página, até com a tela apagada, e cuida de quando ela apaga
+  const androidWake =
+    androidApp && typeof window.KikiAndroid?.setWakeMode === "function" ? window.KikiAndroid : null;
+  /** Quem escuta "Kiki" sem depender do navegador: o app do PC ou o do celular. */
+  const wakeEngine = desktopApi || androidWake;
   /** O app chama com `error` vazio quando a lâmpada confirmou, ou com o motivo da falha. */
   function sendLightResult(requestId, error) {
     sendWs({ type: "light_command_result", requestId, ok: !error, ...(error ? { error } : {}) });
@@ -326,7 +331,7 @@
   }
 
   async function requestWakeLock() {
-    if (!("wakeLock" in navigator) || wakeLockSentinel) return;
+    if (androidWake || !("wakeLock" in navigator) || wakeLockSentinel) return;
     try {
       wakeLockSentinel = await navigator.wakeLock.request("screen");
       wakeLockSentinel.addEventListener("release", () => {
@@ -613,9 +618,9 @@
           hideMochiGif();
           face.setTemporaryExpression("yawn", 5_200);
         }
-        // No PC Desktop, após o bocejo ela fecha os olhinhos (cochilo visual),
+        // No PC Desktop e no app Android, após o bocejo ela fecha os olhinhos (cochilo visual),
         // mas permanece 100% em standby ouvindo "Kiki" sem exigir toque para acordar!
-        if (desktopApi) {
+        if (wakeEngine) {
           desktopNapTimer = setTimeout(() => {
             if (currentState === "standby") {
               if (!isMochiGifPlaying()) hideMochiGif();
@@ -1302,8 +1307,8 @@
   }
 
   function startPassiveWakeWord() {
-    if (desktopApi) {
-      desktopApi.setWakeMode("standby");
+    if (wakeEngine) {
+      wakeEngine.setWakeMode("standby");
       lblPassive.textContent = 'offline ("Kiki")';
       return;
     }
@@ -1392,8 +1397,8 @@
   }
 
   function startSpeakingInterruptListener() {
-    if (desktopApi) {
-      desktopApi.setWakeMode("speaking");
+    if (wakeEngine) {
+      wakeEngine.setWakeMode("speaking");
       return;
     }
     if (!SpeechRecognitionAPI || recognitionBlocked || currentState !== "speaking") return;
@@ -1438,8 +1443,8 @@
     clearTimeout(wakeWordDebounceTimer);
     wakeWordDebounceTimer = null;
     passiveActive = false;
-    if (desktopApi && currentState !== "standby" && currentState !== "speaking") {
-      desktopApi.setWakeMode(currentState);
+    if (wakeEngine && currentState !== "standby" && currentState !== "speaking") {
+      wakeEngine.setWakeMode(currentState);
     }
     if (passiveRecognition) {
       try {
@@ -1793,7 +1798,10 @@
   }
   window.addEventListener("online", reconnectNow);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") reconnectNow();
+    if (document.visibilityState !== "visible") return;
+    reconnectNow();
+    // No celular o login das contas acontece no navegador: ao voltar, mostra como ficou
+    if (androidApp && drawer.classList.contains("open")) initIntegrationsStatus();
   });
 
   function flushPendingTexts() {
@@ -1831,7 +1839,8 @@
         protocolVersion: 1,
         capabilities: {
           audio: true,
-          ...(desktopApi ? { pcControl: true, alwaysStandby: true } : {}),
+          ...(desktopApi ? { pcControl: true } : {}),
+          ...(wakeEngine ? { alwaysStandby: true } : {}),
           ...(phoneLight ? { lightControl: true } : {}),
         },
       });
@@ -1855,10 +1864,10 @@
           face.setState(msg.state, msg.mood);
           updateControlsState();
           updateStatusBadge(msg.state);
-          if (desktopApi) {
+          if (wakeEngine) {
             shouldStayAwake = true;
             cancelSleepBlackout();
-            desktopApi.setWakeMode(msg.state === "sleeping" ? "standby" : msg.state);
+            wakeEngine.setWakeMode(msg.state === "sleeping" ? "standby" : msg.state);
             if (msg.state === "standby") {
               scheduleSleepCountdown();
               scheduleIdleRandomGif();
@@ -1875,13 +1884,15 @@
             cancelSleepBlackout();
           }
           flushPendingTexts();
+          if (Date.now() < wakePendingUntil) callKiki();
           break;
 
         case "state": {
           currentState = msg.state;
-          // No Desktop, mesmo em soneca visual ("pode descansar"), continua ouvindo "Kiki"!
-          if (desktopApi) {
-            desktopApi.setWakeMode(msg.state === "sleeping" ? "standby" : msg.state);
+          if (msg.state === "listening") wakePendingUntil = 0;
+          // Nos apps, mesmo em soneca visual ("pode descansar"), continua ouvindo "Kiki"!
+          if (wakeEngine) {
+            wakeEngine.setWakeMode(msg.state === "sleeping" ? "standby" : msg.state);
           }
           updateStatusBadge(msg.state);
           face.setState(msg.state, msg.mood, msg.activity || null);
@@ -1950,7 +1961,7 @@
 
         case "assistant_text":
           lastAssistantText = msg.text;
-          if (desktopApi) desktopApi.setLastAssistantText(msg.text);
+          wakeEngine?.setLastAssistantText(msg.text);
           appendChat("kiki", msg.text);
           showSubtitle(msg.text, readingTimeMs(msg.text));
           if (msg.mood) {
@@ -2086,6 +2097,42 @@
     }
   }
 
+  /** Ouviram "Kiki": começa a escutar o pedido. */
+  function callKiki() {
+    if (currentState !== "standby" && currentState !== "sleeping") return;
+    hideMochiGif();
+    cancelSleepBlackout();
+    face.setState("listening", "curious");
+    sendWs({ type: "wake_word", keyword: "kiki" });
+  }
+
+  /** Pediram para ela parar de falar. */
+  function interruptKiki() {
+    if (currentState !== "speaking") return;
+    stopAudioPlayback();
+    sendWs({ type: "interrupt" });
+  }
+
+  // Chamado do app Android: a página pode estar sem conexão depois de muito tempo com a tela apagada
+  let wakePendingUntil = 0;
+  let wakeCheckTimer = null;
+  if (androidWake) {
+    window.kikiInterruptWord = interruptKiki;
+    window.kikiWakeWord = () => {
+      wakePendingUntil = Date.now() + 15_000; // sem conexão, o "welcome" atende o chamado
+      callKiki();
+      clearTimeout(wakeCheckTimer);
+      wakeCheckTimer = setTimeout(() => {
+        if (currentState !== "standby" && currentState !== "sleeping") return;
+        // O celular não avisa quando a conexão morreu parada: sem resposta, abre outra
+        clearTimeout(wsReconnectTimer);
+        ws?.close();
+        connectWs();
+      }, 2500);
+      return true;
+    };
+  }
+
   function setDrawerOpen(open) {
     const hadFocus = drawer.contains(document.activeElement);
     drawer.classList.toggle("open", open);
@@ -2093,6 +2140,7 @@
     btnMenu.setAttribute("aria-expanded", String(open));
     drawer.toggleAttribute("inert", !open); // fechado, sai da navegação por teclado
     if (open) btnCloseDrawer.focus({ preventScroll: true });
+    if (open && androidApp) initIntegrationsStatus();
     else if (hadFocus) btnMenu.focus({ preventScroll: true });
     if (desktopApi) {
       document.body.classList.toggle("desktop-expanded", open);
@@ -2223,20 +2271,8 @@
       desktopApi.openContextMenu?.();
     });
 
-    desktopApi.onWakeWord?.(() => {
-      if (currentState === "standby" || currentState === "sleeping") {
-        hideMochiGif();
-        face.setState("listening", "curious");
-        sendWs({ type: "wake_word", keyword: "kiki" });
-      }
-    });
-
-    desktopApi.onInterruptWord?.(() => {
-      if (currentState === "speaking") {
-        stopAudioPlayback();
-        sendWs({ type: "interrupt" });
-      }
-    });
+    desktopApi.onWakeWord?.(callKiki);
+    desktopApi.onInterruptWord?.(interruptKiki);
 
     desktopApi.onHotkey?.(() => talkOrInterrupt("hotkey"));
 
@@ -2261,6 +2297,10 @@
     setDrawerOpen(!drawer.classList.contains("open"));
   });
   btnCloseDrawer.addEventListener("click", () => setDrawerOpen(false));
+  if (typeof window.KikiAndroid?.quit === "function") {
+    $("btn-quit").hidden = false;
+    $("btn-quit").addEventListener("click", () => window.KikiAndroid.quit());
+  }
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && drawer.classList.contains("open")) setDrawerOpen(false);
   });
@@ -2285,8 +2325,10 @@
   if (needsTalkButton) {
     btnTalk.hidden = false;
     document.body.classList.add("has-talk-button");
-    lblPassive.textContent = "toque no microfone";
-    $("chat-empty").textContent = "Toque no microfone ou escreva aqui embaixo.";
+    if (!androidWake) {
+      lblPassive.textContent = "toque no microfone";
+      $("chat-empty").textContent = "Toque no microfone ou escreva aqui embaixo.";
+    }
   }
   btnTalk.addEventListener("click", () => {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
