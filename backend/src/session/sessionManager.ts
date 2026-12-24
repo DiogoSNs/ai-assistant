@@ -101,6 +101,8 @@ export interface AssistantSessionOptions {
   reminders?: ReminderService;
   /** Onde ficam a voz e o volume escolhidos. Se omitido, valem só nesta conexão. */
   preferences?: PreferenceStore;
+  /** Outro aparelho já está conversando: quem ouviu "Kiki" depois dele fica quieto. */
+  isBusyElsewhere?: () => boolean;
 }
 
 /**
@@ -129,6 +131,7 @@ export class AssistantSession {
   private readonly tts?: TTSProvider;
   private readonly reminders?: ReminderService;
   private readonly preferences?: PreferenceStore;
+  private readonly isBusyElsewhere: () => boolean;
   private unsubscribeReminders: (() => void) | null = null;
   private readonly emit: (message: ServerMessage) => void;
 
@@ -159,7 +162,8 @@ export class AssistantSession {
       "tts" in options ||
       "defaultVoice" in options ||
       "reminders" in options ||
-      "preferences" in options;
+      "preferences" in options ||
+      "isBusyElsewhere" in options;
 
     const opts = isOptionsObject
       ? (options as AssistantSessionOptions)
@@ -175,6 +179,7 @@ export class AssistantSession {
     this.tts = opts.tts;
     this.reminders = opts.reminders;
     this.preferences = opts.preferences;
+    this.isBusyElsewhere = opts.isBusyElsewhere ?? (() => false);
     const savedVoice = this.preferences?.load().voice;
     this.voice =
       KIKI_VOICES.find((v) => v.id === savedVoice)?.id ??
@@ -244,6 +249,10 @@ export class AssistantSession {
       case "wake_word":
         // Em 'sleeping' no ESP32 precisa acordar primeiro (economia de bateria);
         // no PC Desktop (`alwaysStandby`), dizer "Kiki" acorda direto sem precisar tocar!
+        if (message.keyword === "kiki" && this.isBusyElsewhere()) {
+          this.enterStandby("answered_elsewhere");
+          return;
+        }
         if (this.state === "sleeping") {
           if (this.alwaysStandby) {
             this.enterListening(false, "wake_word");
@@ -313,6 +322,11 @@ export class AssistantSession {
       case "light_command_result":
         return;
     }
+  }
+
+  /** Conversando agora, ou seja, em qualquer estado fora do repouso. */
+  public get isEngaged(): boolean {
+    return ["listening", "thinking", "speaking"].includes(this.state);
   }
 
   private restoreVolume(deviceId: string): void {

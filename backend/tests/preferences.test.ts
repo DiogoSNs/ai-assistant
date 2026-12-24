@@ -73,3 +73,30 @@ describe("Preferências que sobrevivem à reconexão", () => {
     session.dispose();
   });
 });
+
+describe("Dois aparelhos ouvindo o mesmo 'Kiki'", () => {
+  it("só o primeiro responde; o botão do outro continua funcionando", async () => {
+    const sessions: AssistantSession[] = [];
+    const connect = async (deviceId: string) => {
+      const events: ServerMessage[] = [];
+      const session: AssistantSession = new AssistantSession((m) => events.push(m), {
+        isBusyElsewhere: () => sessions.some((other) => other !== session && other.isEngaged),
+      });
+      sessions.push(session);
+      await session.handleMessage(hello(deviceId));
+      return { session, events };
+    };
+    const pc = await connect("pc");
+    const phone = await connect("celular");
+
+    await pc.session.handleMessage({ type: "wake_word", keyword: "kiki" });
+    await phone.session.handleMessage({ type: "wake_word", keyword: "kiki" });
+    expect(pc.session.state).toBe("listening");
+    expect(phone.session.state).toBe("standby");
+    expect(phone.events.at(-1)).toMatchObject({ state: "standby", reason: "answered_elsewhere" });
+
+    await phone.session.handleMessage({ type: "wake_word", keyword: "tap" });
+    expect(phone.session.state).toBe("listening");
+    sessions.forEach((session) => session.dispose());
+  });
+});

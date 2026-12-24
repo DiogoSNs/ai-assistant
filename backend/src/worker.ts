@@ -108,6 +108,8 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
   private readonly pcBridge = new RemotePcBridgeProvider();
   private readonly lightBridge = new RemoteLightBridge();
   private readonly reminders: ReminderService;
+  /** Conversas abertas agora, uma por aparelho conectado. */
+  private readonly sessions = new Set<AssistantSession>();
   private readonly pinLimiter: PinRateLimiter;
   private bundle: RuntimeBundle | null = null;
   private socketSeq = 0;
@@ -348,14 +350,20 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
       }
     };
 
-    const session = new AssistantSession(send, {
+    const session: AssistantSession = new AssistantSession(send, {
       brain: bundle.createBrain(),
       stt: bundle.stt,
       tts: bundle.tts,
       defaultVoice: bundle.defaultVoice,
       reminders: this.reminders,
       preferences: new SqlitePreferenceStore(this.kv),
+      isBusyElsewhere: () =>
+        [...this.sessions].some(
+          // O mesmo aparelho que caiu e voltou não é barrado pela própria conversa antiga
+          (other) => other.deviceId !== session.deviceId && other.isEngaged,
+        ),
     });
+    this.sessions.add(session);
 
     server.addEventListener("message", (event) => {
       if (typeof event.data !== "string") {
@@ -414,12 +422,14 @@ export class KikiBrainDO extends DurableObject<WorkerSecretsEnv> {
     });
 
     server.addEventListener("close", () => {
+      this.sessions.delete(session);
       this.pcBridge.detach(socketId);
       this.lightBridge.detach(socketId);
       session.dispose();
     });
 
     server.addEventListener("error", () => {
+      this.sessions.delete(session);
       this.pcBridge.detach(socketId);
       this.lightBridge.detach(socketId);
       session.dispose();
