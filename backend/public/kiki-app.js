@@ -1883,7 +1883,11 @@
       }, 30_000);
       sendWs({
         type: "hello",
-        deviceId: desktopApi ? "kiki-windows-desktop" : "kiki-virtual-body",
+        deviceId: desktopApi
+          ? "kiki-windows-desktop"
+          : androidApp
+            ? "kiki-android"
+            : "kiki-virtual-body",
         clientType: "simulator",
         protocolVersion: 1,
         capabilities: {
@@ -1941,7 +1945,13 @@
 
         case "state": {
           currentState = msg.state;
-          if (msg.state === "listening") wakePendingUntil = 0;
+          if (msg.state === "listening" || msg.reason === "answered_elsewhere") {
+            wakePendingUntil = 0;
+            clearTimeout(wakeCheckTimer);
+          }
+          if (msg.reason === "answered_elsewhere") wakeCommand = null;
+          // Lembrete com a tela apagada: acende para dar para ver
+          if (msg.reason === "timer_alert") androidWake?.showScreen?.();
           // Nos apps, mesmo em soneca visual ("pode descansar"), continua ouvindo "Kiki"!
           if (wakeEngine) {
             wakeEngine.setWakeMode(msg.state === "sleeping" ? "standby" : msg.state);
@@ -1993,7 +2003,7 @@
             clearIdleGifTimer();
             hideMochiGif();
             if (msg.followUp) startFollowUpTracking(followUpWindowMs);
-            startRecording(Boolean(msg.followUp));
+            if (!sendWakeCommand()) startRecording(Boolean(msg.followUp));
           } else if (msg.state === "thinking" || msg.state === "speaking") {
             stopSpotifyPolling();
             cancelSleepBlackout();
@@ -2171,10 +2181,22 @@
   // Chamado do app Android: a página pode estar sem conexão depois de muito tempo com a tela apagada
   let wakePendingUntil = 0;
   let wakeCheckTimer = null;
+  /** "Kiki, acende a luz" dito de uma vez: o app já gravou o pedido (WAV em base64). */
+  let wakeCommand = null;
+  /** Manda o pedido já gravado. Devolve falso se não havia nenhum recente. */
+  function sendWakeCommand() {
+    const command = wakeCommand;
+    wakeCommand = null;
+    if (!command || Date.now() > command.validUntil) return false;
+    sendWs({ type: "user_audio", audioBase64: command.audio, mimeType: "audio/wav" });
+    return true;
+  }
   if (androidWake) {
     window.kikiInterruptWord = interruptKiki;
     window.kikiWakeWord = () => {
       wakePendingUntil = Date.now() + 15_000; // sem conexão, o "welcome" atende o chamado
+      const audio = androidWake.takeCommand?.();
+      wakeCommand = audio ? { audio, validUntil: wakePendingUntil } : null;
       callKiki();
       clearTimeout(wakeCheckTimer);
       wakeCheckTimer = setTimeout(() => {
